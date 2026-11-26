@@ -19,14 +19,14 @@
 :root { --bg:#041223; --bg2:#071b30; --card:rgba(19,45,31,.72); --ink:#e8efe9; --muted:#9db3a3; --accent:#1eb53a; --accent2:#0072c6; --danger:#e26d5c; --line:rgba(30,181,58,.28); }
 @media (prefers-color-scheme: light) { :root { --bg:#f7faf8; --bg2:#f3faf5; --card:rgba(255,255,255,.8); --ink:#1b2d22; --muted:#5d7566; --accent:#0f8a2c; --accent2:#005fa8; --danger:#b3261e; --line:rgba(154,123,18,.3); } }
 * { box-sizing:border-box; }
-body { margin:0; color:var(--ink); font-family:"Inter","Helvetica Neue",system-ui,-apple-system,"Segoe UI",sans-serif; font-weight:400; line-height:1.6; -webkit-font-smoothing:antialiased; min-height:100vh; background:radial-gradient(1200px 600px at 80% -10%, rgba(0,114,198,.12), transparent 60%), radial-gradient(900px 500px at -10% 10%, rgba(30,181,58,.10), transparent 60%), linear-gradient(180deg, var(--bg2), var(--bg)); background-attachment:fixed; }
+body { margin:0; color:var(--ink); font-family:"Inter","Helvetica Neue",system-ui,-apple-system,"Segoe UI",sans-serif; font-weight:400; line-height:1.6; -webkit-font-smoothing:antialiased; min-height:100vh; background:var(--bg); position:relative; z-index:0; }
 .topbar { position:sticky; top:0; z-index:20; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:14px 18px; background:rgba(6,20,12,.55); -webkit-backdrop-filter:blur(14px); backdrop-filter:blur(14px); border-bottom:1px solid var(--line); }
 @media (prefers-color-scheme: light) { .topbar { background:rgba(243,248,245,.7); } }
 .brand { display:flex; align-items:center; gap:12px; }
 .crest { width:44px; height:44px; object-fit:contain; flex:0 0 44px; filter:drop-shadow(0 0 10px rgba(30,181,58,.35)); }
 .brand h1 { margin:0; font-family:Georgia,"Times New Roman",serif; font-size:17px; font-weight:400; letter-spacing:.22em; text-transform:uppercase; }
 .brand p { margin:3px 0 0; color:var(--muted); font-size:11px; font-weight:300; letter-spacing:.06em; }
-main { padding:10px 18px 56px; max-width:760px; margin:0 auto; }
+main { padding:10px 18px 56px; max-width:760px; margin:0 auto; position:relative; z-index:1; }
 .card { background:var(--card); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); border:1px solid var(--line); border-radius:16px; padding:16px; margin:12px 0; box-shadow:0 10px 30px rgba(0,0,0,.18); }
 .card h2 { margin:0 0 10px; font-family:Georgia,"Times New Roman",serif; font-size:15px; font-weight:400; color:var(--accent); letter-spacing:.14em; text-transform:uppercase; }
 .muted { color:var(--muted); font-size:13px; font-weight:300; }
@@ -212,10 +212,59 @@ button.primary:hover { transform:translateY(-1px); filter:brightness(1.05); }
 button.secondary, button.small { border-radius:12px; transition:background .2s ease; }
 
 @keyframes rise { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+
+/* ===== Live dynamic sky themes: Night / Dawn / Afternoon / Dusk ===== */
+#skyStage { position:fixed; inset:0; z-index:0; overflow:hidden; pointer-events:none;
+  background:linear-gradient(180deg, var(--sky-top,#071b30) 0%, var(--sky-mid,#041223) 55%, var(--sky-bottom,#020a16) 100%);
+  transition:background 2.4s ease; }
+#skyStage::after { content:""; position:absolute; inset:0;
+  background:radial-gradient(1200px 600px at 80% -10%, rgba(0,114,198,.12), transparent 60%),
+             radial-gradient(900px 500px at -10% 10%, rgba(30,181,58,.1), transparent 60%); }
+.sky-sun, .sky-moon { position:absolute; border-radius:50%; transition:top 2.6s ease, left 2.6s ease, background 2.4s ease, box-shadow 2.4s ease, opacity 1.8s ease; }
+.sky-sun { width:120px; height:120px; top:8%; left:70%;
+  background:radial-gradient(circle at 35% 35%, #fff7d6, var(--sun-core,#ffd36b) 45%, var(--sun-edge,#ff9a4d) 100%);
+  box-shadow:0 0 70px 30px var(--sun-glow,rgba(255,180,90,.35)); opacity:var(--sun-o,0); animation:sunPulse 6s ease-in-out infinite; }
+.sky-moon { width:72px; height:72px; top:12%; left:74%;
+  background:radial-gradient(circle at 38% 32%, #fdfdf7, #d9e3ef 55%, #aab6c6 100%);
+  box-shadow:0 0 50px 14px rgba(200,215,255,.25); opacity:var(--moon-o,1); animation:moonDrift 50s ease-in-out infinite; }
+@keyframes sunPulse { 0%,100% { filter:brightness(1); } 50% { filter:brightness(1.08); } }
+@keyframes moonDrift { 0%,100% { transform:translateY(0); } 50% { transform:translateY(10px); } }
+.sky-stars { position:absolute; inset:0; opacity:var(--star-o,1); transition:opacity 2s ease; }
+.sky-star { position:absolute; border-radius:50%; background:#fff; animation:twinkle 3.2s ease-in-out infinite; }
+@keyframes twinkle { 0%,100% { opacity:.15; transform:scale(1); } 50% { opacity:1; transform:scale(1.6); } }
+.sky-cloud { position:absolute; border-radius:100px; filter:blur(2px); background:var(--cloud-color,rgba(255,255,255,.08)); opacity:var(--cloud-o,.12); animation:drift linear infinite; }
+@keyframes drift { from { transform:translateX(-14vw); } to { transform:translateX(114vw); } }
+
+html[data-sky="dawn"] { --sky-top:#1b2850; --sky-mid:#5b3f6b; --sky-bottom:#e98a55; --sun-o:1; --sun-core:#ffe3b0; --sun-edge:#ff8a5c; --sun-glow:rgba(255,160,90,.4); --star-o:.3; --cloud-o:.3; --cloud-color:rgba(255,214,186,.55); --moon-o:0; --card:rgba(35,26,46,.68); --line:rgba(255,190,140,.3); --accent2:#ffb37a; }
+html[data-sky="dawn"] .sky-sun { top:62%; left:18%; }
+html[data-sky="afternoon"] { --sky-top:#1680c9; --sky-mid:#5db8ea; --sky-bottom:#dff3ff; --sun-o:1; --sun-core:#fff6d0; --sun-edge:#ffd25c; --sun-glow:rgba(255,220,120,.45); --star-o:0; --cloud-o:.85; --cloud-color:rgba(255,255,255,.8); --moon-o:0; --card:rgba(10,42,60,.5); --line:rgba(255,255,255,.22); --accent2:#0072c6; }
+html[data-sky="afternoon"] .sky-sun { top:8%; left:70%; }
+html[data-sky="dusk"] { --sky-top:#1a1b3a; --sky-mid:#7a3360; --sky-bottom:#e8623f; --sun-o:1; --sun-core:#ffd3a0; --sun-edge:#e8543a; --sun-glow:rgba(232,98,60,.45); --star-o:.45; --cloud-o:.4; --cloud-color:rgba(255,160,130,.4); --moon-o:0; --card:rgba(32,20,36,.7); --line:rgba(255,150,120,.3); --accent2:#ff8a5c; }
+html[data-sky="dusk"] .sky-sun { top:66%; left:78%; }
+html[data-sky="night"], :root { --sky-top:#071b30; --sky-mid:#041223; --sky-bottom:#020a16; --sun-o:0; --star-o:1; --cloud-o:.12; --cloud-color:rgba(255,255,255,.06); --moon-o:1; }
+@media (prefers-color-scheme: light) { :root:not([data-sky]) { --sky-top:#dff3ff; --sky-mid:#aee0ff; --sky-bottom:#f3faf5; --sun-o:1; --star-o:0; --cloud-o:.7; --cloud-color:rgba(255,255,255,.85); --moon-o:0; } }
+
+.sky-switch { position:relative; }
+.sky-switch-btn { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:rgba(255,255,255,.05); color:var(--ink); border-radius:999px; padding:7px 12px; font-size:11px; font-weight:500; letter-spacing:.05em; cursor:pointer; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px); }
+.sky-switch-menu { position:absolute; right:0; top:calc(100% + 8px); width:196px; padding:8px; border-radius:16px; background:rgba(10,20,16,.95); border:1px solid var(--line); box-shadow:0 20px 50px rgba(0,0,0,.45); z-index:50; display:none; }
+.sky-switch.open .sky-switch-menu { display:block; }
+.sky-switch-menu button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; border:0; background:none; color:var(--ink); padding:8px 10px; border-radius:10px; font-size:12.5px; cursor:pointer; }
+.sky-switch-menu button:hover { background:rgba(30,181,58,.12); }
+.sky-switch-menu button.active { color:var(--accent); font-weight:600; }
+@media (max-width:480px) { .sky-switch-btn span.lbl { display:none; } }
+
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
 </style>
 </head>
 <body>
+<div id="skyStage" aria-hidden="true">
+  <div class="sky-stars" id="skyStars"></div>
+  <div class="sky-cloud" style="width:220px;height:60px;top:14%;left:-10%;animation-duration:70s"></div>
+  <div class="sky-cloud" style="width:160px;height:46px;top:26%;left:-20%;animation-duration:95s;animation-delay:-20s"></div>
+  <div class="sky-cloud" style="width:260px;height:70px;top:9%;left:-30%;animation-duration:120s;animation-delay:-50s"></div>
+  <div class="sky-moon"></div>
+  <div class="sky-sun"></div>
+</div>
 <header class="topbar">
   <div class="brand">
     <img class="crest" src="slfa-logo.png" alt="SLFA logo">
@@ -260,6 +309,18 @@ button.secondary, button.small { border-radius:12px; transition:background .2s e
 
     </div>
   </details>
+  <div class="sky-switch" id="skySwitch">
+    <button class="sky-switch-btn" id="skySwitchBtn" type="button" aria-haspopup="true" aria-expanded="false">
+      <span id="skyIcon">🌙</span><span class="lbl" id="skyLabel">Night</span>
+    </button>
+    <div class="sky-switch-menu" id="skySwitchMenu" role="menu">
+      <button type="button" data-sky-choice="auto">🕐 Auto (device time)</button>
+      <button type="button" data-sky-choice="dawn">🌅 Dawn</button>
+      <button type="button" data-sky-choice="afternoon">☀️ Afternoon</button>
+      <button type="button" data-sky-choice="dusk">🌇 Dusk</button>
+      <button type="button" data-sky-choice="night">🌙 Night</button>
+    </div>
+  </div>
   <div class="install-wrap">
     <button class="install-btn" id="installBtn" hidden>Install app</button>
     <div class="install-hint" id="iosHint" hidden>To install on iPhone: tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</div>
@@ -335,6 +396,85 @@ button.secondary, button.small { border-radius:12px; transition:background .2s e
   window.addEventListener('appinstalled', function () { document.getElementById('installBtn').hidden = true; });
   if (isIOS) document.getElementById('iosHint').hidden = false;
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+})();
+</script>
+<script>
+// Live dynamic sky theme: Night (default/existing) + Dawn, Afternoon, Dusk — auto by device time, with manual override.
+(function () {
+  var KEY = 'slfaSkyPref';
+  var META = {
+    dawn: { icon: '🌅', label: 'Dawn' },
+    afternoon: { icon: '☀️', label: 'Afternoon' },
+    dusk: { icon: '🌇', label: 'Dusk' },
+    night: { icon: '🌙', label: 'Night' }
+  };
+  function windowFor(hours) {
+    if (hours >= 5 && hours < 8) return 'dawn';
+    if (hours >= 8 && hours < 17) return 'afternoon';
+    if (hours >= 17 && hours < 19.5) return 'dusk';
+    return 'night';
+  }
+  function computeAuto() {
+    var d = new Date();
+    return windowFor(d.getHours() + d.getMinutes() / 60);
+  }
+  function pref() { try { return localStorage.getItem(KEY) || 'auto'; } catch (e) { return 'auto'; } }
+  function setPref(v) { try { localStorage.setItem(KEY, v); } catch (e) {} }
+  function current() { var p = pref(); return p === 'auto' ? computeAuto() : p; }
+
+  function paintSwitcher() {
+    var p = pref();
+    var active = current();
+    var m = META[active];
+    var icon = document.getElementById('skyIcon'), label = document.getElementById('skyLabel');
+    if (icon) icon.textContent = m.icon;
+    if (label) label.textContent = p === 'auto' ? m.label + ' · Auto' : m.label;
+    var buttons = document.querySelectorAll('#skySwitchMenu [data-sky-choice]');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].classList.toggle('active', buttons[i].getAttribute('data-sky-choice') === p);
+    }
+  }
+  function apply() {
+    document.documentElement.setAttribute('data-sky', current());
+    paintSwitcher();
+  }
+
+  // Twinkling stars: generated once, shared across themes (opacity fades per theme via CSS).
+  var starsHost = document.getElementById('skyStars');
+  if (starsHost) {
+    var html = '';
+    for (var i = 0; i < 60; i++) {
+      var top = Math.random() * 55;
+      var left = Math.random() * 100;
+      var delay = (Math.random() * 4).toFixed(2);
+      var size = (Math.random() * 1.6 + 1).toFixed(1);
+      html += '<span class="sky-star" style="top:' + top.toFixed(1) + '%;left:' + left.toFixed(1) + '%;width:' + size + 'px;height:' + size + 'px;animation-delay:' + delay + 's"></span>';
+    }
+    starsHost.innerHTML = html;
+  }
+
+  var switchEl = document.getElementById('skySwitch');
+  var btn = document.getElementById('skySwitchBtn');
+  if (btn && switchEl) {
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      switchEl.classList.toggle('open');
+      btn.setAttribute('aria-expanded', switchEl.classList.contains('open') ? 'true' : 'false');
+    });
+    document.addEventListener('click', function () { switchEl.classList.remove('open'); });
+    var choices = document.querySelectorAll('#skySwitchMenu [data-sky-choice]');
+    for (var j = 0; j < choices.length; j++) {
+      choices[j].addEventListener('click', function (ev) {
+        setPref(ev.currentTarget.getAttribute('data-sky-choice'));
+        apply();
+        switchEl.classList.remove('open');
+      });
+    }
+  }
+
+  apply();
+  setInterval(apply, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) apply(); });
 })();
 </script>
 <script src="public.js"></script>
