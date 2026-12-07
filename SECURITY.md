@@ -54,15 +54,17 @@ system. At the time of writing:
   App"). Please enable it there.
 - This project's database also exposes a large number of `SECURITY
   DEFINER` RPC functions (team sheets, disciplinary actions, invitations,
-  FIFA Connect import, and more) that go well beyond what this repository's
-  front end calls. They were flagged by Supabase's own security advisor as
-  worth a manual review to confirm each one checks the caller's role
-  itself (a `SECURITY DEFINER` function bypasses Row Level Security, so if
-  one of them doesn't check who's calling it, any signed-in — or in some
-  cases anonymous — user could call it directly). This repo's own code
-  doesn't call most of them, so reviewing them is tracked here as a
-  separate, larger piece of work rather than assumed to be covered by the
-  checks above.
+  and more) that go well beyond what this repository's front end calls.
+  They were flagged by Supabase's own security advisor as worth a manual
+  review to confirm each one checks the caller's role itself (a `SECURITY
+  DEFINER` function bypasses Row Level Security, so if one of them doesn't
+  check who's calling it, any signed-in — or in some cases anonymous —
+  user could call it directly). One of them, `import_fifa_connect_players`
+  (bulk player import from FIFA Connect), has now been reviewed and wired
+  into the Super Admin panel's existing "Bulk import" screen — it already
+  checks the caller is an active Super Admin itself. The rest are still
+  unreviewed and untouched by this repo's code, so reviewing them is
+  tracked here as a separate, larger piece of work.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
