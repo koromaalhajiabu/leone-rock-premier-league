@@ -112,9 +112,10 @@
       input('spJersey', 'Jersey number', 'number', 'min="1" max="99"') + input('spNat', 'Nationality') + input('spFifa', 'FIFA Connect ID (optional)') +
       '<div class="btns"><button class="primary" id="spSave">Register player</button></div>' +
       '<h2 class="rt">Bulk import players (FIFA Connect export)</h2>' +
-      '<p class="muted">CSV columns, in order: club_name, player_name, player_nin, date_of_birth (YYYY-MM-DD), position (GK/DF/MF/FW), jersey_number, nationality, fifa_connect_id. First row must be that header. club_name must match a club already in this system exactly (case-insensitive).</p>' +
+      '<p class="muted">CSV columns (any order, by header name): league, club_name, player_name, player_nin, fifa_connect_id, date_of_birth (YYYY-MM-DD) are required; position (GK/DF/MF/FW), jersey_number, nationality, photo_url are optional. league and club_name must match an active competition and club already in this system (case-insensitive). A player already on file under the same FIFA Connect ID or National ID is updated, not duplicated. If any row has a problem the whole file is rejected and nothing is imported — fix it and try again.</p>' +
       '<label for="biFile">CSV file</label><input type="file" id="biFile" accept=".csv,text/csv">' +
-      '<label for="biText">...or paste CSV text</label><textarea id="biText" rows="6" placeholder="club_name,player_name,player_nin,date_of_birth,position,jersey_number,nationality,fifa_connect_id"></textarea>' +
+      '<label for="biText">...or paste CSV text</label><textarea id="biText" rows="6" placeholder="league,club_name,player_name,player_nin,fifa_connect_id,date_of_birth,position,jersey_number,nationality,photo_url"></textarea>' +
+      input('biSource', 'Source label (optional)', 'text', 'placeholder="e.g. FIFA Connect export, ' + new Date().toISOString().slice(0, 10) + '"') +
       '<div class="btns"><button class="secondary" id="biPreview">Preview import</button></div>' +
       '<div id="biPreview"></div>' +
       '<div class="btns hidden" id="biConfirmWrap"><button class="primary" id="biConfirm">Confirm import</button></div>' +
@@ -334,8 +335,18 @@
   }
 
   // ---------- SUPER ADMIN: bulk import players from a FIFA Connect CSV export ----------
+  // Goes through the import_fifa_connect_players(p_rows, p_source_label) database
+  // function rather than inserting into club_squad directly, so every import gets
+  // the server's own checks: an active current season must be configured; league
+  // and club names must match an active competition/club; a player already on file
+  // under the same FIFA Connect ID or National ID is updated in place instead of
+  // duplicated; a FIFA ID that already belongs to a different club this season is
+  // rejected (a real transfer needs its own, separate process); and every import is
+  // logged to player_import_batches. The whole call is one transaction: if any row
+  // fails validation, nothing from that file is written.
   var biRows = null; // validated, import-ready rows from the last preview
   var VALID_POS = { GK: 1, DF: 1, MF: 1, FW: 1 };
+  var REQUIRED_COLS = ['league', 'club_name', 'player_name', 'player_nin', 'fifa_connect_id', 'date_of_birth'];
 
   function parseCsvLine(line) {
     var out = [], cur = '', inQ = false;
@@ -378,71 +389,90 @@
   function buildBulkPreview() {
     var text = $('biText').value;
     if (!text.trim()) { $('biMsg').textContent = 'Paste CSV text or choose a file first.'; return; }
-    var req = ['club_name', 'player_name', 'date_of_birth'];
     var parsed = parseCsv(text);
-    var missingCols = req.filter(function (c) { return parsed.header.indexOf(c) === -1; });
+    var missingCols = REQUIRED_COLS.filter(function (c) { return parsed.header.indexOf(c) === -1; });
     if (missingCols.length) {
       $('biMsg').textContent = 'Missing required column(s): ' + missingCols.join(', ') + '.';
       $('biPreview').innerHTML = ''; $('biConfirmWrap').classList.add('hidden'); biRows = null;
       return;
     }
-    db.from('league_clubs').select('id, club_name').then(function (c) {
-      var byName = {};
-      (c.data || []).forEach(function (x) { byName[String(x.club_name).trim().toLowerCase()] = x.id; });
+    if (!parsed.rows.length) { $('biMsg').textContent = 'The file has a header row but no player rows.'; return; }
+    if (parsed.rows.length > 5000) { $('biMsg').textContent = 'Import limit is 5,000 player records per batch (this file has ' + parsed.rows.length + ').'; return; }
+    $('biMsg').textContent = 'Checking against this season’s leagues and clubs…';
+    Promise.all([
+      db.from('seasons').select('id').eq('is_current', true).order('id', { ascending: false }).limit(1),
+      db.from('leagues').select('id, name').eq('is_active', true),
+      db.from('league_clubs').select('id, club_name, league_id')
+    ]).then(function (res) {
+      var seasonRes = res[0], leaguesRes = res[1], clubsRes = res[2];
+      if (!seasonRes.data || !seasonRes.data.length) {
+        $('biMsg').textContent = 'No current season is configured. Set the current season before importing players.';
+        $('biPreview').innerHTML = ''; $('biConfirmWrap').classList.add('hidden'); biRows = null;
+        return;
+      }
+      var leagueIdByName = {};
+      (leaguesRes.data || []).forEach(function (l) { leagueIdByName[String(l.name).trim().toLowerCase()] = l.id; });
+      var clubsByLeague = {}; // leagueId -> { clubNameLower: true }
+      (clubsRes.data || []).forEach(function (c) {
+        var key = c.league_id;
+        if (!clubsByLeague[key]) clubsByLeague[key] = {};
+        clubsByLeague[key][String(c.club_name).trim().toLowerCase()] = true;
+      });
+
       var ok = [], errors = [];
       parsed.rows.forEach(function (r, idx) {
         var rowNum = idx + 2; // account for header row, 1-indexed
-        var clubId = byName[String(r.club_name || '').trim().toLowerCase()];
+        var leagueName = String(r.league || '').trim();
+        var clubName = String(r.club_name || '').trim();
         var dob = r.date_of_birth || '';
         var pos = String(r.position || '').trim().toUpperCase();
-        if (!r.player_name) { errors.push({ row: rowNum, reason: 'Missing player_name' }); return; }
-        if (!clubId) { errors.push({ row: rowNum, reason: 'club_name "' + r.club_name + '" does not match any club in the system' }); return; }
+        if (!leagueName || !clubName || !r.player_name || !r.player_nin || !r.fifa_connect_id) {
+          errors.push({ row: rowNum, reason: 'league, club_name, player_name, player_nin and fifa_connect_id are all required' }); return;
+        }
+        var leagueId = leagueIdByName[leagueName.toLowerCase()];
+        if (!leagueId) { errors.push({ row: rowNum, reason: 'league "' + leagueName + '" is not an active competition in this system' }); return; }
+        if (!(clubsByLeague[leagueId] && clubsByLeague[leagueId][clubName.toLowerCase()])) {
+          errors.push({ row: rowNum, reason: 'club "' + clubName + '" was not found under "' + leagueName + '"' }); return;
+        }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(dob)) { errors.push({ row: rowNum, reason: 'date_of_birth must be YYYY-MM-DD' }); return; }
         if (pos && !VALID_POS[pos]) { errors.push({ row: rowNum, reason: 'position must be GK, DF, MF or FW' }); return; }
         var jersey = r.jersey_number ? parseInt(r.jersey_number, 10) : null;
         if (r.jersey_number && (isNaN(jersey) || jersey < 1 || jersey > 99)) { errors.push({ row: rowNum, reason: 'jersey_number must be 1-99' }); return; }
         ok.push({
-          player_name: r.player_name, player_nin: r.player_nin || null, date_of_birth: dob,
-          position: pos || null, status: 'Active', registration_status: 'Approved', club_id: clubId,
-          jersey_number: jersey, nationality: r.nationality || null, fifa_connect_id: r.fifa_connect_id || null,
-          _row: rowNum, _club: r.club_name
+          league: leagueName, club: clubName, player_name: r.player_name, player_nin: r.player_nin,
+          fifa_connect_id: r.fifa_connect_id, date_of_birth: dob, position: pos || null, jersey_number: jersey,
+          nationality: r.nationality || null, photo_url: r.photo_url || null
         });
       });
-      biRows = ok;
-      var html = '<div class="muted">' + ok.length + ' row(s) ready to import' + (errors.length ? ', ' + errors.length + ' row(s) with problems (will be skipped)' : '') + '.</div>';
+      biRows = errors.length ? null : ok; // all-or-nothing: the server rejects the whole file on any bad row
+      var html = errors.length
+        ? '<div class="muted">' + errors.length + ' row(s) have problems. The server import is all-or-nothing, so fix every row below before importing.</div>'
+        : '<div class="muted">' + ok.length + ' row(s) ready to import.</div>';
       if (errors.length) {
         html += errors.slice(0, 25).map(function (e) { return '<div class="muted">Row ' + e.row + ': ' + esc(e.reason) + '</div>'; }).join('');
         if (errors.length > 25) html += '<div class="muted">…and ' + (errors.length - 25) + ' more.</div>';
       }
       $('biPreview').innerHTML = html;
       $('biConfirm').textContent = 'Confirm import (' + ok.length + ' player' + (ok.length === 1 ? '' : 's') + ')';
-      $('biConfirmWrap').classList.toggle('hidden', ok.length === 0);
+      $('biConfirmWrap').classList.toggle('hidden', !biRows || !biRows.length);
       $('biMsg').textContent = '';
     });
   }
 
   function runBulkImport() {
     if (!biRows || !biRows.length) return;
-    $('biMsg').textContent = 'Importing…';
-    var chunks = [], size = 200;
-    var clean = biRows.map(function (r) {
-      return { player_name: r.player_name, player_nin: r.player_nin, date_of_birth: r.date_of_birth,
-        position: r.position, status: r.status, registration_status: r.registration_status,
-        club_id: r.club_id, jersey_number: r.jersey_number, nationality: r.nationality, fifa_connect_id: r.fifa_connect_id };
+    $('biMsg').textContent = 'Importing… this may take a moment for a large file.';
+    $('biConfirm').disabled = true;
+    var sourceLabel = $('biSource').value.trim() || 'FIFA Connect export';
+    db.rpc('import_fifa_connect_players', { p_rows: biRows, p_source_label: sourceLabel }).then(function (r) {
+      $('biConfirm').disabled = false;
+      if (r.error) { $('biMsg').textContent = r.error.message; return; }
+      var d = r.data || {};
+      $('biMsg').textContent = (d.inserted || 0) + ' new player(s), ' + (d.updated || 0) + ' updated, across ' +
+        (d.competitions || 0) + ' competition(s) — ' + (d.rows_processed || biRows.length) + ' row(s) processed.';
+      biRows = null; $('biConfirmWrap').classList.add('hidden'); $('biText').value = ''; $('biPreview').innerHTML = ''; $('biFile').value = ''; $('biSource').value = '';
+      loadSquadReview();
     });
-    for (var i = 0; i < clean.length; i += size) chunks.push(clean.slice(i, i + size));
-    var imported = 0, failed = [];
-    (function next(i) {
-      if (i >= chunks.length) {
-        $('biMsg').textContent = imported + ' player(s) imported.' + (failed.length ? ' ' + failed.length + ' chunk(s) failed: ' + failed.join('; ') : '');
-        biRows = null; $('biConfirmWrap').classList.add('hidden'); $('biText').value = ''; $('biPreview').innerHTML = ''; $('biFile').value = '';
-        return;
-      }
-      db.from('club_squad').insert(chunks[i]).then(function (r) {
-        if (r.error) failed.push(r.error.message); else imported += chunks[i].length;
-        next(i + 1);
-      });
-    })(0);
   }
 
   // ---------- SUPER ADMIN: player registrations (legacy pending rows) ----------
