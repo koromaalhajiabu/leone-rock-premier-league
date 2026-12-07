@@ -23,17 +23,51 @@ Edge Functions) as configured for this app.
 device/browser security, and social engineering against individual account
 holders.
 
+## Automated checks
+
+Every push and pull request to `main` runs:
+
+- **Validate** (`.github/workflows/validate.yml`) — `node --check` on every
+  `.js` file, plus `scripts/security-release-checks.mjs`, which asserts the
+  Content-Security-Policy is present and has no `unsafe-inline`, that there
+  are no inline `<script>` bodies, event-handler attributes, inline
+  `style=""` attributes or `.style.*` mutations anywhere in the app, that
+  `app-boot.js` loads first and every script correctly shares its single
+  `window.slfaDb` client, and that the service worker's offline cache list
+  matches the files `index.html` actually loads. These are exactly the
+  categories of bug (a missing shared client, functions that were called
+  but never defined) that previously broke the public viewer and every
+  admin tool silently.
+- **CodeQL** (`.github/workflows/codeql.yml`) — static analysis
+  (`security-and-quality` query pack) on every push/PR and weekly.
+
 ## Known, tracked gaps
 
 This is a small, actively developed app rather than a hardened enterprise
 system. At the time of writing:
 
-- Supabase's built-in leaked-password protection (HaveIBeenPwned check) has
-  not been confirmed enabled on this project.
+- **Supabase's leaked-password protection (HaveIBeenPwned check) is
+  confirmed disabled** on this project (via the Supabase security
+  advisories). This can only be turned on from the Supabase dashboard, not
+  from this repository: **Authentication → Policies → Password → Leaked
+  Password Protection**, on project `ticcaervmjdzbprdpxxv` ("SLFA League
+  App"). Please enable it there.
+- This project's database also exposes a large number of `SECURITY
+  DEFINER` RPC functions (team sheets, disciplinary actions, invitations,
+  FIFA Connect import, and more) that go well beyond what this repository's
+  front end calls. They were flagged by Supabase's own security advisor as
+  worth a manual review to confirm each one checks the caller's role
+  itself (a `SECURITY DEFINER` function bypasses Row Level Security, so if
+  one of them doesn't check who's calling it, any signed-in — or in some
+  cases anonymous — user could call it directly). This repo's own code
+  doesn't call most of them, so reviewing them is tracked here as a
+  separate, larger piece of work rather than assumed to be covered by the
+  checks above.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
-  configured yet for the single pinned front-end dependency
-  (`@supabase/supabase-js`, loaded from jsDelivr).
+  configured, because this app has no `package.json`/npm dependencies to
+  scan — its only third-party code is the single pinned
+  `@supabase/supabase-js` build loaded from jsDelivr in `index.html`.
 - As a static site, GitHub Pages cannot add custom HTTP response headers, so
   `X-Frame-Options`/`frame-ancestors` clickjacking protection is not set by
   this app itself (the Content-Security-Policy `<meta>` tag cannot set
