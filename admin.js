@@ -210,7 +210,7 @@
     });
     $('lvEnd').addEventListener('click', function () {
       var id = $('lvMatch').value; if (!id || !liveMatch) { msg('Choose a live match first.'); return; }
-      var hg = goalsFor(liveMatch.home_team), ag = goalsFor(liveMatch.away_team);
+      var hg = svGoalsFor(liveMatch.home_team), ag = svGoalsFor(liveMatch.away_team);
       if (!confirm('End the match at ' + liveMatch.home_team + ' ' + hg + ' – ' + ag + ' ' + liveMatch.away_team + '? This saves the result to the table.')) return;
       db.rpc('record_match_result', { p_match_id: Number(id), p_home: hg, p_away: ag }).then(function (r) {
         if (r.error) { msg(r.error.message); return; }
@@ -238,7 +238,11 @@
     });
   }
   var liveEvents = [];
-  function goalsFor(team) { return liveEvents.filter(function (e) { return e.event_type === 'goal' && e.team_name === team; }).length; }
+  // Named differently from the Referee section's goalsFor below: two function
+  // declarations with the same name in this scope would silently collide
+  // (the later one wins), which previously made "End match" here compute its
+  // score from the Referee tools' events instead of this Live match's own.
+  function svGoalsFor(team) { return liveEvents.filter(function (e) { return e.event_type === 'goal' && e.team_name === team; }).length; }
   function loadLiveOptions() {
     db.from('matches').select('id, home_team, away_team, match_status, match_date').order('match_date', { ascending: false }).limit(60)
       .then(function (r) {
@@ -486,8 +490,8 @@
     db.from('system_pause').select('paused, reason, changed_at').eq('id', 1).maybeSingle().then(function (r) {
       var st = r.data || { paused: false };
       $('leagueState').innerHTML = st.paused
-        ? '<strong style="color:var(--danger)">Frozen.</strong> The league is paused. Results and fixtures cannot change.' + (st.reason ? '<br><small>Reason: ' + esc(st.reason) + '</small>' : '')
-        : '<strong style="color:var(--accent)">Live.</strong> The league is running normally.';
+        ? '<strong class="danger-text">Frozen.</strong> The league is paused. Results and fixtures cannot change.' + (st.reason ? '<br><small>Reason: ' + esc(st.reason) + '</small>' : '')
+        : '<strong class="accent-text">Live.</strong> The league is running normally.';
     });
   }
   function setPause(pause) {

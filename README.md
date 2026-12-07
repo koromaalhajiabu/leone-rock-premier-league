@@ -5,3 +5,17 @@ the public viewers panel (default), the league administrators panel, and the dev
 
 Connected to the SLFA Supabase project (White lion Tech Solutions, eu-west-1).
 Settings are in `config.js`. Only the publishable key is used in the browser.
+
+## Files
+
+- `index.html` / `styles.css` — markup and styling.
+- `config.js` — public connection settings (Supabase URL, publishable key, VAPID key).
+- `app-boot.js` — creates the single shared Supabase client (`window.slfaDb`), loaded before every other script.
+- `install.js` — "Install app" / Add to Home Screen handling.
+- `sky-theme.js` — the dawn/afternoon/dusk/night background theme.
+- `public.js` — the public viewer (live, matches, table, teams, players, news, alerts).
+- `admin.js` — role-based tools for the Super Admin, Referee, Media Officer, and Technical Director (Developer).
+- `auth-ui.js` — sign in, create account, sign out, and the signed-in name/role display.
+- `sw.js` / `manifest.json` — offline app shell and push notifications.
+
+See [SECURITY.md](SECURITY.md) for the security policy and [LICENSE](LICENSE) for usage terms.

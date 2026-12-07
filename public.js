@@ -2,9 +2,7 @@
 // Read-only. Uses only data the database already exposes to the public.
 (function () {
   var cfg = window.SLFA_CONFIG;
-  var db = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
-    auth: { persistSession: false, autoRefreshToken: false }
-  });
+  var db = window.slfaDb;
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
@@ -92,6 +90,42 @@
       : t === 'goal' ? (who + (e.assist_player_name ? ' (assist ' + e.assist_player_name + ')' : ''))
       : who;
     return '<div class="ev"><span class="min">' + esc(e.minute) + "'</span><span class=\"ico\">" + (ICON[t] || '•') + '</span><span class="etxt">' + esc(text) + '<small>' + esc(e.team_name || '') + '</small></span></div>';
+  }
+
+  // Live matches: current score is computed from published match events,
+  // since the official home_score/away_score columns are only set when the
+  // result is finalized (see record_match_result / referee_submit_match_result).
+  function loadLive() {
+    var liveList = $('liveList'), liveTab = document.querySelector('[data-tab="live"]');
+    db.from('matches').select('id, match_date, venue, home_team, away_team')
+      .eq('match_status', 'LIVE').order('match_date', { ascending: true })
+      .then(function (res) {
+        if (res.error) { liveList.innerHTML = empty('Live matches are not available right now.'); return; }
+        var rows = res.data || [];
+        if (liveTab) liveTab.textContent = 'Live' + (rows.length ? ' (' + rows.length + ')' : '');
+        if (!rows.length) { liveList.innerHTML = empty('No match is live right now.'); return; }
+        Promise.all(rows.map(function (m) {
+          return db.from('match_events').select('event_type, team_name, player_name, player_off_name, assist_player_name, minute')
+            .eq('match_id', String(m.id)).order('minute', { ascending: true })
+            .then(function (er) { return { match: m, events: er.data || [] }; });
+        })).then(function (live) {
+          liveList.innerHTML = live.map(liveCard).join('');
+          wireMatchDetails();
+        });
+      });
+  }
+  function goalsIn(events, team) {
+    return events.filter(function (e) { return e.event_type === 'goal' && e.team_name === team; }).length;
+  }
+  function liveCard(l) {
+    var m = l.match, ev = l.events;
+    var homeFav = isFavorite(m.home_team), awayFav = isFavorite(m.away_team);
+    return '<article class="match live' + (homeFav || awayFav ? ' fav-row' : '') + '" data-match="' + esc(m.id) + '" tabindex="0">' +
+      '<div class="meta"><span class="dot"></span>Live now' + (m.venue ? ' · ' + esc(m.venue) : '') + '</div>' +
+      '<div class="teams"><span' + (homeFav ? ' class="fav"' : '') + '>' + esc(m.home_team) + '</span>' +
+      '<span class="score">' + goalsIn(ev, m.home_team) + ' – ' + goalsIn(ev, m.away_team) + '</span>' +
+      '<span' + (awayFav ? ' class="fav"' : '') + '>' + esc(m.away_team) + '</span></div>' +
+      '<div class="detail" hidden></div></article>';
   }
 
   // League table
@@ -223,6 +257,37 @@
         }).catch(function () { setAlertStatus('Could not turn on alerts. Please try again.'); });
       });
     });
+  }
+
+  // Load everything once, then keep it current.
+  function refreshAll() {
+    loadLive();
+    loadMatches();
+    loadTable();
+    loadTeams();
+    loadPlayers();
+    loadNews();
+  }
+
+  // Realtime: re-run the affected loader(s) whenever the data behind them
+  // changes, so visitors see new scores and events without reloading.
+  function subscribeLive() {
+    var pending = {};
+    function queue(fns) {
+      fns.forEach(function (fn) { pending[fn.name || fn] = true; });
+      clearTimeout(subscribeLive._t);
+      subscribeLive._t = setTimeout(function () {
+        if (pending.loadLive) loadLive();
+        if (pending.loadMatches) loadMatches();
+        if (pending.loadTable) loadTable();
+        pending = {};
+      }, 400);
+    }
+    db.channel('public-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'matches' }, function () { queue([loadLive, loadMatches, loadTable]); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_events' }, function () { queue([loadLive]); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'media_posts' }, function () { loadNews(); })
+      .subscribe();
   }
 
   refreshAll();
