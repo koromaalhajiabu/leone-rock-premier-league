@@ -2,7 +2,7 @@
 // 1. Keeps the app shell available offline (pages, scripts, styles, images).
 // 2. Shows league alerts sent as push messages.
 // League data always comes from the network, so scores and news are never stale.
-const CACHE = 'slfa-app-v5';
+const CACHE = 'slfa-app-v6';
 const SHELL = ['./', './index.html', './styles.css', './config.js', './app-boot.js', './install.js', './sky-theme.js',
   './public.js', './admin.js', './auth-ui.js', './manifest.json',
   './icon-192.png', './icon-512.png', './slfa-logo.png'];

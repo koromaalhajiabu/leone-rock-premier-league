@@ -54,6 +54,7 @@
       if (role === 'MEDIA_OFFICER') return mediaOfficer(p);
       if (role === 'REFEREE') return referee(p);
       if (role === 'TEAM_OFFICIAL') return teamOfficial(p);
+      if (role === 'DISCIPLINARY_OFFICER') return disciplinaryOfficer(p);
       if (role === 'DEVELOPER') return developerHub(p);
       box().innerHTML = '';
     });
@@ -64,8 +65,8 @@
   var devTab = 'account';
   function developerHub(p) {
     var tabs = devTabsBox();
-    tabs.innerHTML = ['account','superadmin','referee','media','teamofficial'].map(function (key) {
-      var label = { account: 'Account & roles', superadmin: 'Super Admin tools', referee: 'Referee tools', media: 'Media Officer tools', teamofficial: 'Team Official tools' }[key];
+    tabs.innerHTML = ['account','superadmin','referee','media','teamofficial','disciplinary'].map(function (key) {
+      var label = { account: 'Account & roles', superadmin: 'Super Admin tools', referee: 'Referee tools', media: 'Media Officer tools', teamofficial: 'Team Official tools', disciplinary: 'Disciplinary tools' }[key];
       return '<button class="' + (devTab === key ? 'primary' : 'secondary') + '" data-devtab="' + key + '">' + label + '</button>';
     }).join('');
     tabs.querySelectorAll('[data-devtab]').forEach(function (b) {
@@ -75,6 +76,7 @@
     if (devTab === 'referee') return referee(p);
     if (devTab === 'media') return mediaOfficer(p);
     if (devTab === 'teamofficial') return teamOfficial(p);
+    if (devTab === 'disciplinary') return disciplinaryOfficer(p);
     return developer(p);
   }
 
@@ -110,6 +112,7 @@
       '<h2 class="rt">Team sheets awaiting approval</h2><div id="teamSheetReview" class="muted">Loading…</div>' +
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
+      disciplinaryBoxHtml() +
       '<h2 class="rt">News awaiting approval</h2><div id="reviewList" class="muted">Loading…</div>' +
       '<h2 class="rt">Register a player</h2>' +
       '<label for="spClub">Club</label><select id="spClub"><option value="">Loading clubs…</option></select>' +
@@ -149,6 +152,7 @@
     loadMatchesForResult();
     loadTeamSheetReview();
     loadOpRoles(p);
+    wireDisciplinary();
     $('resSave').addEventListener('click', function () {
       var id = $('resMatch').value, h = parseInt($('resHome').value, 10), a = parseInt($('resAway').value, 10);
       if (!id || isNaN(h) || isNaN(a)) { msg('Choose a match and enter both scores.'); return; }
@@ -908,6 +912,7 @@
   // under "Assign a role"), and requires the fixture's home/away club to
   // match that club (set when the fixture was created).
   var tsClubId = null;
+  var tsSuspendedIds = [];
   function teamOfficial(p) {
     tsClubId = p.club_id || null;
     box().innerHTML =
@@ -948,19 +953,24 @@
     Promise.all([
       db.from('seasons').select('id').eq('is_current', true).order('id', { ascending: false }).limit(1).maybeSingle(),
       db.from('match_team_sheets').select('id, status, starting_player_ids, substitute_player_ids, head_coach_name, team_manager_name, assistant_coach_name, team_doctor_name, physiotherapist_name, review_notes, reference_code')
-        .eq('match_id', matchId).eq('club_id', clubId).maybeSingle()
+        .eq('match_id', matchId).eq('club_id', clubId).maybeSingle(),
+      db.from('suspensions').select('player_id, matches_total, matches_served').eq('status', 'ACTIVE')
     ]).then(function (res) {
       var seasonId = res[0].data ? res[0].data.id : null;
       var existing = res[1].data;
+      var suspended = {}; (res[2].data || []).forEach(function (s) { suspended[s.player_id] = s; });
       return db.from('club_squad').select('id, player_name, position, jersey_number').eq('club_id', clubId).eq('status', 'Active').eq('registration_status', 'Approved').eq('season_id', seasonId).order('jersey_number')
-        .then(function (r) { return { squad: r.data || [], existing: existing }; });
+        .then(function (r) { return { squad: r.data || [], existing: existing, suspended: suspended }; });
     }).then(function (d) {
       var starters = (d.existing && d.existing.starting_player_ids) || [];
       var subs = (d.existing && d.existing.substitute_player_ids) || [];
+      tsSuspendedIds = Object.keys(d.suspended).map(Number);
       if (!d.squad.length) { $('tsSquad').innerHTML = 'No approved players registered for your club this season yet.'; return; }
       $('tsSquad').innerHTML = d.squad.map(function (pl) {
         var sel = starters.indexOf(pl.id) !== -1 ? 'starting' : (subs.indexOf(pl.id) !== -1 ? 'sub' : '');
+        var susp = d.suspended[pl.id];
         return '<div class="post"><strong>' + esc(pl.player_name) + '</strong> <span class="muted">' + esc(pl.position) + (pl.jersey_number ? ' · #' + pl.jersey_number : '') + '</span>' +
+          (susp ? ' <span class="danger-text">Suspended (' + susp.matches_served + '/' + susp.matches_total + ' served) — do not select</span>' : '') +
           '<select data-ts-player="' + pl.id + '">' +
           '<option value=""' + (sel === '' ? ' selected' : '') + '>Not selected</option>' +
           '<option value="starting"' + (sel === 'starting' ? ' selected' : '') + '>Starting XI</option>' +
@@ -990,6 +1000,8 @@
     });
     if (starters.length !== 11) { msg('Select exactly 11 starting players (currently ' + starters.length + ').'); return; }
     if (subs.length > 9) { msg('A maximum of 9 substitutes can be listed.'); return; }
+    var pickedSuspended = starters.concat(subs).some(function (id) { return tsSuspendedIds.indexOf(id) !== -1; });
+    if (pickedSuspended && !confirm('One or more selected players are currently under a disciplinary suspension. Submit anyway?')) return;
     var coach = $('tsCoach').value.trim(), manager = $('tsManager').value.trim();
     if (!coach || !manager) { msg('Enter the head coach and team manager names.'); return; }
     $('tsSave').disabled = true;
@@ -1007,6 +1019,134 @@
     });
   }
 
+  // ---------- DISCIPLINARY OFFICER ----------
+  // Records fines, bans, protest rulings and notes via disciplinary_decide,
+  // and overturns an active suspension via overturn_suspension. Both RPCs
+  // also accept a Super Admin caller, so this same block is mounted both as
+  // its own role screen and as a section inside the Super Admin panel.
+  // Automatic card-based suspensions (3 yellows, a red) are handled entirely
+  // by database triggers (discipline_on_event/discipline_on_full_time) when
+  // the Referee/Super Admin records match events — nothing to wire for that.
+  function disciplinaryOfficer(p) {
+    box().innerHTML = disciplinaryBoxHtml() + '<div class="status" id="roleMsg"></div>';
+    wireDisciplinary();
+  }
+
+  function disciplinaryBoxHtml() {
+    return '<h2 class="rt">Record a disciplinary decision</h2>' +
+      '<label for="dcClub">Club</label><select id="dcClub"><option value="">Loading clubs…</option></select>' +
+      '<label for="dcPlayer">Player</label><select id="dcPlayer"><option value="">Choose a club first</option></select>' +
+      '<label for="dcAction">Decision</label><select id="dcAction">' +
+        '<option value="FINE">Fine</option><option value="BAN">Ban (matches)</option>' +
+        '<option value="PROTEST">Protest ruling</option><option value="RULING">Ruling</option><option value="NOTE">Note</option>' +
+      '</select>' +
+      '<div id="dcAmountWrap">' + input('dcAmount', 'Fine amount (SLE)', 'number', 'min="1" step="0.01"') + '</div>' +
+      '<div id="dcMatchesWrap" class="hidden">' + input('dcMatches', 'Matches banned', 'number', 'min="1" max="20"') + '</div>' +
+      '<label for="dcMatch">Related match (optional)</label><select id="dcMatch"><option value="">None</option></select>' +
+      '<label for="dcReason">Reason</label><textarea id="dcReason" rows="3"></textarea>' +
+      '<label><input type="checkbox" id="dcPublish" checked> Publish publicly</label>' +
+      '<div class="btns"><button class="primary" id="dcSave">Record decision</button></div>' +
+      '<h2 class="rt">Active suspensions</h2><div id="dcSuspensions" class="muted">Loading…</div>' +
+      '<h2 class="rt">Recent disciplinary decisions</h2><div id="dcLog" class="muted">Loading…</div>';
+  }
+
+  function wireDisciplinary() {
+    loadDcClubOptions();
+    loadDcMatchOptions();
+    loadDcSuspensions();
+    loadDcLog();
+    $('dcClub').addEventListener('change', function () { loadDcPlayerOptions(this.value); });
+    $('dcAction').addEventListener('change', updateDcFields);
+    updateDcFields();
+    $('dcSave').addEventListener('click', saveDecision);
+  }
+
+  function updateDcFields() {
+    var a = $('dcAction').value;
+    $('dcAmountWrap').classList.toggle('hidden', a !== 'FINE');
+    $('dcMatchesWrap').classList.toggle('hidden', a !== 'BAN');
+  }
+
+  function loadDcClubOptions() {
+    db.from('league_clubs').select('id, club_name').order('club_name').then(function (c) {
+      var rows = c.data || [];
+      $('dcClub').innerHTML = '<option value="">Choose a club…</option>' + rows.map(function (x) {
+        return '<option value="' + esc(x.id) + '">' + esc(x.club_name) + '</option>'; }).join('');
+    });
+  }
+  function loadDcPlayerOptions(clubId) {
+    if (!clubId) { $('dcPlayer').innerHTML = '<option value="">Choose a club first</option>'; return; }
+    db.from('club_squad').select('id, player_name, jersey_number').eq('club_id', clubId).order('player_name').then(function (r) {
+      var rows = r.data || [];
+      $('dcPlayer').innerHTML = rows.length
+        ? rows.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.player_name) + (x.jersey_number ? ' · #' + x.jersey_number : '') + '</option>'; }).join('')
+        : '<option value="">No players for this club</option>';
+    });
+  }
+  function loadDcMatchOptions() {
+    db.from('matches').select('id, home_team, away_team, match_date').order('match_date', { ascending: false }).limit(60).then(function (r) {
+      $('dcMatch').innerHTML = '<option value="">None</option>' + (r.data || []).map(function (m) {
+        return '<option value="' + esc(m.id) + '">' + esc(m.home_team) + ' v ' + esc(m.away_team) + '</option>'; }).join('');
+    });
+  }
+  function saveDecision() {
+    var player = $('dcPlayer').value, action = $('dcAction').value, reason = $('dcReason').value.trim(),
+      amount = $('dcAmount').value, matchesBanned = $('dcMatches').value, matchId = $('dcMatch').value, publish = $('dcPublish').checked;
+    if (!player) { msg('Choose a player.'); return; }
+    if (!reason || reason.length < 5) { msg('Give a reason of at least 5 characters.'); return; }
+    if (action === 'FINE' && (!amount || Number(amount) <= 0)) { msg('Enter the fine amount.'); return; }
+    if (action === 'BAN' && (!matchesBanned || Number(matchesBanned) < 1)) { msg('Enter how many matches the ban lasts.'); return; }
+    db.rpc('disciplinary_decide', {
+      p_player_id: Number(player), p_action: action,
+      p_amount: action === 'FINE' ? Number(amount) : null,
+      p_reason: reason, p_matches: action === 'BAN' ? Number(matchesBanned) : null,
+      p_match_id: matchId ? Number(matchId) : null, p_publish: publish
+    }).then(function (r) {
+      if (r.error) { msg(r.error.message); return; }
+      msg('Decision recorded.'); $('dcReason').value = ''; $('dcAmount').value = ''; $('dcMatches').value = '';
+      loadDcSuspensions(); loadDcLog();
+    });
+  }
+  function loadDcSuspensions() {
+    db.from('suspensions').select('id, player_id, reason, matches_total, matches_served, status, created_at').eq('status', 'ACTIVE').order('created_at', { ascending: false }).then(function (r) {
+      var rows = r.data || [];
+      if (!rows.length) { $('dcSuspensions').innerHTML = 'No active suspensions.'; return; }
+      var ids = rows.map(function (x) { return x.player_id; });
+      db.from('club_squad').select('id, player_name').in('id', ids).then(function (ps) {
+        var names = {}; (ps.data || []).forEach(function (pl) { names[pl.id] = pl.player_name; });
+        $('dcSuspensions').innerHTML = rows.map(function (x) {
+          return '<div class="post"><strong>' + esc(names[x.player_id] || ('Player #' + x.player_id)) + '</strong> <span class="muted">' + esc(x.reason) + '</span>' +
+            '<div class="muted">' + x.matches_served + ' of ' + x.matches_total + ' match(es) served</div>' +
+            '<div class="btns"><button class="secondary" data-overturn="' + x.id + '">Overturn</button></div></div>';
+        }).join('');
+        document.querySelectorAll('[data-overturn]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var reasonText = prompt('Reason for overturning this suspension (at least 5 characters, kept in the log):');
+            if (reasonText == null) return;
+            if (reasonText.trim().length < 5) { msg('Give a reason of at least 5 characters.'); return; }
+            db.rpc('overturn_suspension', { p_id: Number(b.dataset.overturn), p_reason: reasonText.trim() }).then(function (res) {
+              msg(res.error ? res.error.message : 'Suspension overturned.'); loadDcSuspensions(); loadDcLog();
+            });
+          });
+        });
+      });
+    });
+  }
+  function loadDcLog() {
+    db.from('disciplinary_actions').select('id, player_id, action_type, amount, reason, published, decided_at').order('decided_at', { ascending: false }).limit(30).then(function (r) {
+      var rows = r.data || [];
+      if (!rows.length) { $('dcLog').innerHTML = 'No decisions recorded yet.'; return; }
+      var ids = rows.map(function (x) { return x.player_id; });
+      db.from('club_squad').select('id, player_name').in('id', ids).then(function (ps) {
+        var names = {}; (ps.data || []).forEach(function (pl) { names[pl.id] = pl.player_name; });
+        $('dcLog').innerHTML = rows.map(function (x) {
+          return '<div class="post"><strong>' + esc(names[x.player_id] || ('Player #' + x.player_id)) + '</strong> <span class="muted">' + esc(x.action_type) + (x.amount ? ' · SLE ' + x.amount : '') + (x.published ? '' : ' · unpublished') + '</span>' +
+            '<div class="muted">' + esc(x.reason) + '</div></div>';
+        }).join('');
+      });
+    });
+  }
+
   db.auth.onAuthStateChange(function () { setTimeout(render, 0); });
   render();
 
@@ -1021,11 +1161,14 @@
     if ($('rfMatch') && $('rfMatch').value) loadRefMatch($('rfMatch').value);
     if ($('lvMatch') && $('lvMatch').value) loadLiveMatch($('lvMatch').value);
     if ($('tsMatch') && $('tsMatch').value && tsClubId) loadTsSquad(tsClubId, $('tsMatch').value);
+    if ($('dcSuspensions')) { loadDcSuspensions(); loadDcLog(); }
   }
   db.channel('admin-live')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_results' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'media_posts' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_events' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_team_sheets' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'suspensions' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'disciplinary_actions' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .subscribe();
 })();

@@ -62,14 +62,35 @@ system. At the time of writing:
   user could call it directly). `import_fifa_connect_players` (bulk player
   import from FIFA Connect), `submit_match_team_sheet_with_staff` /
   `review_match_team_sheet` (Team Official team-sheet submission and Super
-  Admin approval), and `set_user_role` / `set_account_status` /
-  `set_team_official_club` (operational role assignment) have now been
-  reviewed and wired in — each checks the caller's role and account status
-  itself before doing anything. Disciplinary actions, league
-  administration/promotion-relegation, push notifications, platform
-  broadcasts, audit/reporting and data-rights-request functions are still
-  unreviewed and untouched by this repo's code; wiring them in is tracked
-  here as ongoing work, one feature area at a time.
+  Admin approval), `set_user_role` / `set_account_status` /
+  `set_team_official_club` (operational role assignment), and
+  `disciplinary_decide` / `overturn_suspension` (Disciplinary Officer
+  fines/bans/rulings and suspension appeals) have now been reviewed and
+  wired in — each checks the caller's role and account status itself
+  before doing anything. The automatic card-based suspension triggers
+  (`discipline_on_event`, `discipline_on_full_time`, `sync_suspension_ban`,
+  `club_alert_on_card`) were already firing correctly on the existing
+  live-match tools and needed no frontend change. One dead code path was
+  found and deliberately left unused: `league_admin_disciplinary_cases`
+  and `league_admin_assignments` are gated on `app_role() = 'LEAGUE_ADMIN'`,
+  but `app_role()` always remaps the `LEAGUE_ADMIN` system role to
+  `SUPER_ADMIN` for authorization purposes — so that condition can never
+  be true for any account, and that case-referral feature is unreachable
+  by design (the same pattern as the earlier `submit_team_sheet`/
+  `CLUB_ADMIN` dead code). League administration/promotion-relegation,
+  push notifications, platform broadcasts, audit/reporting and
+  data-rights-request functions are still unreviewed and untouched by
+  this repo's code; wiring them in is tracked here as ongoing work, one
+  feature area at a time.
+- `submit_match_team_sheet` does not itself check whether a selected
+  player is currently serving a disciplinary suspension — only that the
+  player is an active, approved squad member for the right club and
+  season. The team-sheet screen now flags suspended players and asks the
+  Team Official to confirm before submitting one, but this is a
+  client-side warning only; a fix at the database level (rejecting
+  suspended players in the RPC itself) is tracked here as unfinished,
+  since it changes a live, security-definer function and deserves its
+  own careful change rather than a same-session patch.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
