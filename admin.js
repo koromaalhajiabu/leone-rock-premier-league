@@ -53,6 +53,7 @@
       if (role === 'SUPER_ADMIN') return superAdmin(p);
       if (role === 'MEDIA_OFFICER') return mediaOfficer(p);
       if (role === 'REFEREE') return referee(p);
+      if (role === 'TEAM_OFFICIAL') return teamOfficial(p);
       if (role === 'DEVELOPER') return developerHub(p);
       box().innerHTML = '';
     });
@@ -63,8 +64,8 @@
   var devTab = 'account';
   function developerHub(p) {
     var tabs = devTabsBox();
-    tabs.innerHTML = ['account','superadmin','referee','media'].map(function (key) {
-      var label = { account: 'Account & roles', superadmin: 'Super Admin tools', referee: 'Referee tools', media: 'Media Officer tools' }[key];
+    tabs.innerHTML = ['account','superadmin','referee','media','teamofficial'].map(function (key) {
+      var label = { account: 'Account & roles', superadmin: 'Super Admin tools', referee: 'Referee tools', media: 'Media Officer tools', teamofficial: 'Team Official tools' }[key];
       return '<button class="' + (devTab === key ? 'primary' : 'secondary') + '" data-devtab="' + key + '">' + label + '</button>';
     }).join('');
     tabs.querySelectorAll('[data-devtab]').forEach(function (b) {
@@ -73,6 +74,7 @@
     if (devTab === 'superadmin') return superAdmin(p);
     if (devTab === 'referee') return referee(p);
     if (devTab === 'media') return mediaOfficer(p);
+    if (devTab === 'teamofficial') return teamOfficial(p);
     return developer(p);
   }
 
@@ -80,7 +82,8 @@
   function superAdmin(p) {
     box().innerHTML =
       '<h2 class="rt">Add a fixture</h2>' +
-      input('fxHome', 'Home team') + input('fxAway', 'Away team') +
+      '<label for="fxHomeClub">Home club</label><select id="fxHomeClub"><option value="">Loading clubs…</option></select>' +
+      '<label for="fxAwayClub">Away club</label><select id="fxAwayClub"><option value="">Loading clubs…</option></select>' +
       input('fxDate', 'Date and time', 'datetime-local') + input('fxVenue', 'Venue') +
       '<div class="btns"><button class="primary" id="fxSave">Add fixture</button></div>' +
       '<h2 class="rt">Enter a result</h2>' +
@@ -104,6 +107,9 @@
       '<label for="asRef">Referee</label><select id="asRef"><option value="">Loading referees…</option></select>' +
       '<div class="btns"><button class="primary" id="asSave">Assign</button></div>' +
       '<h2 class="rt">Final scores awaiting approval</h2><div id="pendingResults" class="muted">Loading…</div>' +
+      '<h2 class="rt">Team sheets awaiting approval</h2><div id="teamSheetReview" class="muted">Loading…</div>' +
+      '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
+      '<div id="opRoleList" class="muted">Loading accounts…</div>' +
       '<h2 class="rt">News awaiting approval</h2><div id="reviewList" class="muted">Loading…</div>' +
       '<h2 class="rt">Register a player</h2>' +
       '<label for="spClub">Club</label><select id="spClub"><option value="">Loading clubs…</option></select>' +
@@ -123,18 +129,26 @@
       '<h2 class="rt">Player registrations awaiting approval</h2><div id="squadReview" class="muted">Loading…</div>' +
       '<div class="status" id="roleMsg"></div>';
 
+    loadFixtureClubOptions();
     $('fxSave').addEventListener('click', function () {
-      var h = $('fxHome').value.trim(), a = $('fxAway').value.trim(), d = $('fxDate').value, v = $('fxVenue').value.trim();
-      if (!h || !a || !d) { msg('Enter both teams and the date.'); return; }
-      db.from('seasons').select('id').order('id', { ascending: false }).limit(1).maybeSingle().then(function (s) {
-        return db.from('matches').insert([{ home_team: h, away_team: a, match_date: new Date(d).toISOString(), venue: v || null, season_id: s.data ? s.data.id : null }]);
+      var h = $('fxHomeClub').value, a = $('fxAwayClub').value, d = $('fxDate').value, v = $('fxVenue').value.trim();
+      if (!h || !a || !d) { msg('Choose both clubs and the date.'); return; }
+      if (h === a) { msg('Home and away clubs must be different.'); return; }
+      var homeName = $('fxHomeClub').selectedOptions[0].textContent, awayName = $('fxAwayClub').selectedOptions[0].textContent;
+      db.from('seasons').select('id').eq('is_current', true).order('id', { ascending: false }).limit(1).maybeSingle().then(function (s) {
+        return db.from('matches').insert([{
+          home_team: homeName, away_team: awayName, home_club_id: h, away_club_id: a,
+          match_date: new Date(d).toISOString(), venue: v || null, season_id: s.data ? s.data.id : null
+        }]);
       }).then(function (r) {
         if (r.error) { msg(r.error.message); return; }
-        msg('Fixture added.'); $('fxHome').value = ''; $('fxAway').value = ''; $('fxVenue').value = ''; loadMatchesForResult();
+        msg('Fixture added.'); $('fxVenue').value = ''; loadMatchesForResult(); loadAssignOptions(); loadLiveOptions();
       });
     });
 
     loadMatchesForResult();
+    loadTeamSheetReview();
+    loadOpRoles(p);
     $('resSave').addEventListener('click', function () {
       var id = $('resMatch').value, h = parseInt($('resHome').value, 10), a = parseInt($('resAway').value, 10);
       if (!id || isNaN(h) || isNaN(a)) { msg('Choose a match and enter both scores.'); return; }
@@ -159,6 +173,134 @@
         return db.from('match_referee_assignments').insert([{ match_id: Number(m), referee_user_id: r, assigned_by: u.data.user.id, official_role: 'MAIN', assignment_status: 'ACTIVE' }]);
       }).then(function (res) { msg(res.error ? res.error.message : 'Referee assigned.'); });
     });
+  }
+
+  function loadFixtureClubOptions() {
+    db.from('league_clubs').select('id, club_name').eq('is_active', true).order('club_name').then(function (c) {
+      var rows = c.data || [];
+      var opts = rows.length ? rows.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.club_name) + '</option>'; }).join('') : '<option value="">No clubs yet</option>';
+      $('fxHomeClub').innerHTML = '<option value="">Choose a club…</option>' + opts;
+      $('fxAwayClub').innerHTML = '<option value="">Choose a club…</option>' + opts;
+    });
+  }
+
+  // ---------- SUPER ADMIN: assign operational roles ----------
+  // The Developer/Technical Director can only appoint the Super Admin itself
+  // (see set_user_role's rules); every other role is assigned here, by the
+  // Super Admin, through the 2-argument set_user_role(p_user, p_role) call.
+  var OP_ROLE_OPTIONS = [
+    ['REFEREE', 'Match Official (Referee)'],
+    ['MATCH_COMMISSIONER', 'Match Commissioner'],
+    ['MEDIA_OFFICER', 'Media Officer'],
+    ['TEAM_OFFICIAL', 'Team Official'],
+    ['MATCH_DATA_OPERATOR', 'Match Data Operator'],
+    ['DISCIPLINARY_OFFICER', 'Disciplinary Officer']
+  ];
+  function loadOpRoles(p) {
+    Promise.all([
+      db.from('user_profiles').select('id, full_name, email, system_role, official_title, status, club_id').order('email').limit(300),
+      db.from('league_clubs').select('id, club_name').eq('is_active', true).order('club_name')
+    ]).then(function (res) {
+      var rows = (res[0].data || []).filter(function (u) {
+        var r = String(u.system_role).toUpperCase();
+        return u.id !== p.id && r !== 'SUPER_ADMIN' && r !== 'LEAGUE_ADMIN' && r !== 'DEVELOPER';
+      });
+      var clubs = res[1].data || [];
+      var clubName = {}; clubs.forEach(function (c) { clubName[c.id] = c.club_name; });
+      $('opRoleList').innerHTML = rows.length ? rows.map(function (u) {
+        var role = String(u.system_role).toUpperCase();
+        var isCommissioner = role === 'REFEREE' && String(u.official_title || '').toLowerCase() === 'match commissioner';
+        var isTeamOfficial = role === 'TEAM_OFFICIAL';
+        var active = String(u.status).toLowerCase() === 'active';
+        var opts = OP_ROLE_OPTIONS.map(function (o) {
+          var sel = o[0] === 'MATCH_COMMISSIONER' ? isCommissioner : (o[0] === role && !isCommissioner);
+          return '<option value="' + o[0] + '"' + (sel ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+        }).join('');
+        var clubOpts = isTeamOfficial ? '<option value="">Unassigned</option>' + clubs.map(function (c) {
+          return '<option value="' + esc(c.id) + '"' + (u.club_id === c.id ? ' selected' : '') + '>' + esc(c.club_name) + '</option>'; }).join('') : '';
+        return '<div class="post"><strong>' + esc(u.full_name || u.email) + '</strong>' +
+          '<div class="muted">' + esc(u.email) + ' · ' + esc(role === 'NONE' ? 'No role yet' : (u.official_title || role)) + ' · ' + esc(u.status) +
+          (isTeamOfficial ? ' · Club: ' + esc(clubName[u.club_id] || 'Unassigned') : '') + '</div>' +
+          '<select data-oprole-for="' + esc(u.id) + '">' + opts + '</select>' +
+          '<div class="btns"><button class="small" data-oprole-apply="' + esc(u.id) + '">Apply role</button>' +
+          '<button class="small ' + (active ? 'danger' : '') + '" data-opstatus="' + esc(u.id) + '" data-opnext="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Restore') + '</button></div>' +
+          (isTeamOfficial ? '<label>Club</label><select data-opclub-for="' + esc(u.id) + '">' + clubOpts + '</select>' +
+            '<div class="btns"><button class="small" data-opclub-apply="' + esc(u.id) + '">Set club</button></div>' : '') +
+          '</div>';
+      }).join('') : 'No accounts to manage yet.';
+
+      document.querySelectorAll('[data-oprole-apply]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.dataset.oproleApply, role = document.querySelector('[data-oprole-for="' + id + '"]').value;
+          db.rpc('set_user_role', { p_user: id, p_role: role }).then(function (res) {
+            msg(res.error ? res.error.message : 'Role saved and logged.'); loadOpRoles(p);
+          });
+        });
+      });
+      document.querySelectorAll('[data-opstatus]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var next = b.dataset.opnext;
+          var reason = prompt(next === 'Suspended' ? 'Reason for suspending (at least 5 characters, kept in the log):' : 'Reason for restoring (at least 5 characters, kept in the log):');
+          if (reason == null) return;
+          if (reason.trim().length < 5) { msg('Give a reason of at least 5 characters.'); return; }
+          db.rpc('set_account_status', { p_user: b.dataset.opstatus, p_status: next, p_reason: reason.trim() }).then(function (res) {
+            msg(res.error ? res.error.message : (next === 'Suspended' ? 'Account suspended and logged.' : 'Account restored and logged.'));
+            loadOpRoles(p);
+          });
+        });
+      });
+      document.querySelectorAll('[data-opclub-apply]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var id = b.dataset.opclubApply, club = document.querySelector('[data-opclub-for="' + id + '"]').value;
+          db.rpc('set_team_official_club', { p_user: id, p_club: club || null }).then(function (res) {
+            msg(res.error ? res.error.message : 'Club assignment saved.'); loadOpRoles(p);
+          });
+        });
+      });
+    });
+  }
+
+  // Team sheets submitted by Team Officials, awaiting Super Admin review.
+  // Approving one publishes it to match_lineups via review_match_team_sheet.
+  function loadTeamSheetReview() {
+    db.from('match_team_sheets').select('id, match_id, club_id, status, reference_code, submitted_at, head_coach_name, team_manager_name, starting_player_ids, substitute_player_ids')
+      .eq('status', 'SUBMITTED').order('submitted_at', { ascending: true }).then(function (r) {
+        var rows = r.data || [];
+        if (!rows.length) { $('teamSheetReview').innerHTML = 'No team sheets waiting.'; return; }
+        var matchIds = rows.map(function (x) { return x.match_id; });
+        var clubIds = rows.map(function (x) { return x.club_id; });
+        Promise.all([
+          db.from('matches').select('id, home_team, away_team, match_date').in('id', matchIds),
+          db.from('league_clubs').select('id, club_name').in('id', clubIds)
+        ]).then(function (res) {
+          var matches = {}; (res[0].data || []).forEach(function (m) { matches[m.id] = m; });
+          var clubs = {}; (res[1].data || []).forEach(function (c) { clubs[c.id] = c.club_name; });
+          $('teamSheetReview').innerHTML = rows.map(function (x) {
+            var m = matches[x.match_id] || {};
+            return '<div class="post"><strong>' + esc(clubs[x.club_id] || 'Unknown club') + '</strong> <span class="muted">Ref ' + esc(x.reference_code || '') + '</span>' +
+              '<div class="muted">' + esc(m.home_team || '?') + ' v ' + esc(m.away_team || '?') + (m.match_date ? ' · ' + esc(new Date(m.match_date).toLocaleString()) : '') + '</div>' +
+              '<div class="muted">' + (x.starting_player_ids || []).length + ' starters, ' + (x.substitute_player_ids || []).length + ' subs · Coach: ' + esc(x.head_coach_name || '—') + ' · Manager: ' + esc(x.team_manager_name || '—') + '</div>' +
+              '<div class="btns"><button class="primary" data-ts-approve="' + x.id + '">Approve</button><button class="secondary" data-ts-return="' + x.id + '">Return</button></div></div>';
+          }).join('');
+          document.querySelectorAll('[data-ts-approve]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              db.rpc('review_match_team_sheet', { p_sheet_id: Number(b.dataset.tsApprove), p_status: 'APPROVED' }).then(function (res) {
+                msg(res.error ? res.error.message : 'Team sheet approved and published to the match lineup.'); loadTeamSheetReview();
+              });
+            });
+          });
+          document.querySelectorAll('[data-ts-return]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              var note = prompt('Correction note for the Team Official (at least 5 characters, kept in the log):');
+              if (note == null) return;
+              if (note.trim().length < 5) { msg('Give a correction note of at least 5 characters.'); return; }
+              db.rpc('review_match_team_sheet', { p_sheet_id: Number(b.dataset.tsReturn), p_status: 'RETURNED', p_review_notes: note.trim() }).then(function (res) {
+                msg(res.error ? res.error.message : 'Returned to the Team Official.'); loadTeamSheetReview();
+              });
+            });
+          });
+        });
+      });
   }
 
   function loadAssignOptions() {
@@ -323,10 +465,12 @@
       nat = $('spNat').value.trim(), fifa = $('spFifa').value.trim();
     if (!club) { msg('Choose a club.'); return; }
     if (!name || !nin || !dob) { msg('Enter the name, ID number and date of birth.'); return; }
-    db.from('club_squad').insert({
-      player_name: name, player_nin: nin, date_of_birth: dob, position: pos,
-      status: 'Active', registration_status: 'Approved', club_id: club,
-      jersey_number: jersey ? Number(jersey) : null, nationality: nat || null, fifa_connect_id: fifa || null
+    db.from('seasons').select('id').eq('is_current', true).order('id', { ascending: false }).limit(1).maybeSingle().then(function (s) {
+      return db.from('club_squad').insert({
+        player_name: name, player_nin: nin, date_of_birth: dob, position: pos,
+        status: 'Active', registration_status: 'Approved', club_id: club, season_id: s.data ? s.data.id : null,
+        jersey_number: jersey ? Number(jersey) : null, nationality: nat || null, fifa_connect_id: fifa || null
+      });
     }).then(function (r) {
       if (r.error) { msg(r.error.message); return; }
       msg('Player registered.');
@@ -499,13 +643,18 @@
       });
   }
 
-  // ---------- TECHNICAL DIRECTOR: assign roles ----------
-  var ROLE_OPTIONS = [['REFEREE','Match Official (Referee)'],['MEDIA_OFFICER','Media Officer'],['SUPER_ADMIN','Super Admin']];
+  // ---------- TECHNICAL DIRECTOR: appoint the Super Admin ----------
+  // The Developer/Technical Director account manages only the single Super
+  // Admin / League Administrator position (appoint, suspend, restore) — the
+  // database's set_user_role/set_account_status functions only let a
+  // DEVELOPER caller touch that one role. Operational roles (Referee, Media
+  // Officer, Team Official, Match Data Operator, Disciplinary Officer) are
+  // assigned by the Super Admin in their own panel, below under "Assign a role".
   function developer(p) {
     box().innerHTML =
       '<h2 class="rt">League status</h2><div id="leagueState" class="muted">Checking…</div>' +
       '<div class="btns"><button class="secondary" id="pauseBtn">Freeze league</button><button class="primary" id="resumeBtn">Resume league</button></div>' +
-      '<h2 class="rt">Accounts</h2><p class="muted">Assign roles, suspend or restore. Each change needs a reason and is logged.</p>' +
+      '<h2 class="rt">Super Admin appointment</h2><p class="muted">Appoint the single Super Admin / League Administrator, or suspend/restore that account. Each change needs a reason and is logged.</p>' +
       '<div id="roleList" class="muted">Loading accounts…</div>' +
       '<h2 class="rt">Recent role changes</h2><div id="roleLog" class="muted">Loading…</div>' +
       '<div class="status" id="roleMsg"></div>';
@@ -539,27 +688,30 @@
       var rows = r.data || [];
       $('roleList').innerHTML = rows.length ? rows.map(function (u) {
         var isMe = u.id === p.id;
-        var isDev = String(u.system_role).toUpperCase() === 'DEVELOPER';
+        var role = String(u.system_role).toUpperCase();
+        var isDev = role === 'DEVELOPER';
+        var isSuperAdmin = role === 'SUPER_ADMIN' || role === 'LEAGUE_ADMIN';
         var active = String(u.status).toLowerCase() === 'active';
-        var opts = ROLE_OPTIONS.map(function (o) { return '<option value="' + o[0] + '"' + (String(u.system_role).toUpperCase() === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('');
+        var actions = '';
+        if (!isDev && !isMe) {
+          actions = isSuperAdmin
+            ? '<div class="btns"><button class="small ' + (active ? 'danger' : '') + '" data-status="' + esc(u.id) + '" data-next="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Restore') + '</button></div>'
+            : '<div class="btns"><button class="small" data-appoint="' + esc(u.id) + '">Appoint as Super Admin</button></div>';
+        }
         return '<div class="post"><strong>' + esc(u.full_name || u.email) + (isMe ? ' <span class="muted">(you)</span>' : '') + '</strong>' +
-          '<div class="muted">' + esc(u.email) + ' · ' + esc(u.status) + '</div>' +
-          (isDev ? '<div class="muted">Technical Director</div>' :
-            '<select data-role-for="' + esc(u.id) + '">' + opts + '</select>' +
-            '<div class="btns"><button class="small" data-apply="' + esc(u.id) + '">Apply role</button>' +
-            (isMe ? '' : '<button class="small ' + (active ? 'danger' : '') + '" data-status="' + esc(u.id) + '" data-next="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Restore') + '</button>') +
-            '</div>') +
-          '</div>';
+          '<div class="muted">' + esc(u.email) + ' · ' + esc(isDev ? 'Technical Director' : (isSuperAdmin ? 'Super Admin / League Administrator' : role)) + ' · ' + esc(u.status) + '</div>' +
+          actions + '</div>';
       }).join('') : 'No accounts yet.';
 
-      document.querySelectorAll('[data-apply]').forEach(function (b) {
+      document.querySelectorAll('[data-appoint]').forEach(function (b) {
         b.addEventListener('click', function () {
-          var id = b.dataset.apply, role = document.querySelector('[data-role-for="' + id + '"]').value;
-          var reason = prompt('Reason for this role change (at least 5 characters, kept in the log):');
+          var id = b.dataset.appoint;
+          var reason = prompt('Reason for appointing this account as Super Admin (at least 5 characters, kept in the log):');
           if (reason == null) return;
           if (reason.trim().length < 5) { msg('Give a reason of at least 5 characters.'); return; }
-          db.rpc('set_user_role', { p_user: id, p_role: role, p_reason: reason.trim() }).then(function (res) {
-            msg(res.error ? res.error.message : 'Role saved and logged.'); loadAccountsDev(p); loadRoleLog();
+          if (!confirm('Only one Super Admin / League Administrator is permitted at a time. Continue?')) return;
+          db.rpc('set_user_role', { p_user: id, p_role: 'SUPER_ADMIN', p_reason: reason.trim() }).then(function (res) {
+            msg(res.error ? res.error.message : 'Appointed as Super Admin and logged.'); loadAccountsDev(p); loadRoleLog();
           });
         });
       });
@@ -749,6 +901,112 @@
     });
   }
 
+  // ---------- TEAM OFFICIAL ----------
+  // Submits the club's team sheet for its own upcoming fixtures. Goes through
+  // submit_match_team_sheet_with_staff, which requires the account to already
+  // be an active TEAM_OFFICIAL assigned to a club (set by the Super Admin
+  // under "Assign a role"), and requires the fixture's home/away club to
+  // match that club (set when the fixture was created).
+  var tsClubId = null;
+  function teamOfficial(p) {
+    tsClubId = p.club_id || null;
+    box().innerHTML =
+      '<h2 class="rt">Submit a team sheet</h2>' +
+      (p.club_id ? '' : '<p class="muted">Your account is not yet assigned to a club. Ask the Super Admin to assign one before you can submit a team sheet.</p>') +
+      '<label for="tsMatch">Fixture</label><select id="tsMatch"><option value="">Loading fixtures…</option></select>' +
+      '<div id="tsStatus" class="muted"></div>' +
+      '<h3>Squad selection</h3><p class="muted">Mark each player Starting XI (exactly 11) or Substitute (up to 9).</p>' +
+      '<div id="tsSquad" class="muted">Choose a fixture first.</div>' +
+      '<h3>Bench staff</h3>' +
+      input('tsCoach', 'Head coach') + input('tsManager', 'Team manager') +
+      input('tsAssist', 'Assistant coach (optional)') + input('tsDoctor', 'Team doctor (optional)') + input('tsPhysio', 'Physiotherapist (optional)') +
+      '<div class="btns"><button class="primary" id="tsSave">Submit team sheet</button></div>' +
+      '<div class="status" id="roleMsg"></div>';
+
+    if (!p.club_id) { $('tsMatch').innerHTML = '<option value="">No club assigned</option>'; return; }
+    loadTsFixtures(p.club_id);
+    $('tsMatch').addEventListener('change', function () { loadTsSquad(p.club_id, this.value); });
+    $('tsSave').addEventListener('click', function () { saveTeamSheet(p.club_id); });
+  }
+
+  function loadTsFixtures(clubId) {
+    db.from('matches').select('id, home_team, away_team, match_date, match_status')
+      .or('home_club_id.eq.' + clubId + ',away_club_id.eq.' + clubId)
+      .in('match_status', ['SCHEDULED', 'RESCHEDULED']).order('match_date', { ascending: true }).then(function (r) {
+        var rows = r.data || [];
+        $('tsMatch').innerHTML = rows.length
+          ? '<option value="">Choose a fixture…</option>' + rows.map(function (m) {
+              return '<option value="' + esc(m.id) + '">' + esc(m.home_team) + ' v ' + esc(m.away_team) + ' · ' + esc(new Date(m.match_date).toLocaleString()) + '</option>';
+            }).join('')
+          : '<option value="">No upcoming fixtures for your club</option>';
+      });
+  }
+
+  function loadTsSquad(clubId, matchId) {
+    if (!matchId) { $('tsSquad').innerHTML = 'Choose a fixture first.'; $('tsStatus').textContent = ''; return; }
+    $('tsSquad').innerHTML = 'Loading…';
+    Promise.all([
+      db.from('seasons').select('id').eq('is_current', true).order('id', { ascending: false }).limit(1).maybeSingle(),
+      db.from('match_team_sheets').select('id, status, starting_player_ids, substitute_player_ids, head_coach_name, team_manager_name, assistant_coach_name, team_doctor_name, physiotherapist_name, review_notes, reference_code')
+        .eq('match_id', matchId).eq('club_id', clubId).maybeSingle()
+    ]).then(function (res) {
+      var seasonId = res[0].data ? res[0].data.id : null;
+      var existing = res[1].data;
+      return db.from('club_squad').select('id, player_name, position, jersey_number').eq('club_id', clubId).eq('status', 'Active').eq('registration_status', 'Approved').eq('season_id', seasonId).order('jersey_number')
+        .then(function (r) { return { squad: r.data || [], existing: existing }; });
+    }).then(function (d) {
+      var starters = (d.existing && d.existing.starting_player_ids) || [];
+      var subs = (d.existing && d.existing.substitute_player_ids) || [];
+      if (!d.squad.length) { $('tsSquad').innerHTML = 'No approved players registered for your club this season yet.'; return; }
+      $('tsSquad').innerHTML = d.squad.map(function (pl) {
+        var sel = starters.indexOf(pl.id) !== -1 ? 'starting' : (subs.indexOf(pl.id) !== -1 ? 'sub' : '');
+        return '<div class="post"><strong>' + esc(pl.player_name) + '</strong> <span class="muted">' + esc(pl.position) + (pl.jersey_number ? ' · #' + pl.jersey_number : '') + '</span>' +
+          '<select data-ts-player="' + pl.id + '">' +
+          '<option value=""' + (sel === '' ? ' selected' : '') + '>Not selected</option>' +
+          '<option value="starting"' + (sel === 'starting' ? ' selected' : '') + '>Starting XI</option>' +
+          '<option value="sub"' + (sel === 'sub' ? ' selected' : '') + '>Substitute</option>' +
+          '</select></div>';
+      }).join('');
+      $('tsCoach').value = d.existing ? (d.existing.head_coach_name || '') : '';
+      $('tsManager').value = d.existing ? (d.existing.team_manager_name || '') : '';
+      $('tsAssist').value = d.existing ? (d.existing.assistant_coach_name || '') : '';
+      $('tsDoctor').value = d.existing ? (d.existing.team_doctor_name || '') : '';
+      $('tsPhysio').value = d.existing ? (d.existing.physiotherapist_name || '') : '';
+      $('tsStatus').innerHTML = d.existing
+        ? 'Status: <strong>' + esc(d.existing.status) + '</strong>' + (d.existing.reference_code ? ' · Ref ' + esc(d.existing.reference_code) : '') +
+          (d.existing.status === 'RETURNED' && d.existing.review_notes ? '<br>Note from Super Admin: ' + esc(d.existing.review_notes) : '') +
+          (d.existing.status === 'APPROVED' ? '<br>This team sheet is approved and locked.' : '')
+        : 'Not yet submitted for this fixture.';
+    });
+  }
+  function saveTeamSheet(clubId) {
+    var matchId = $('tsMatch').value;
+    if (!matchId) { msg('Choose a fixture.'); return; }
+    var starters = [], subs = [];
+    document.querySelectorAll('[data-ts-player]').forEach(function (s) {
+      var id = Number(s.dataset.tsPlayer);
+      if (s.value === 'starting') starters.push(id);
+      else if (s.value === 'sub') subs.push(id);
+    });
+    if (starters.length !== 11) { msg('Select exactly 11 starting players (currently ' + starters.length + ').'); return; }
+    if (subs.length > 9) { msg('A maximum of 9 substitutes can be listed.'); return; }
+    var coach = $('tsCoach').value.trim(), manager = $('tsManager').value.trim();
+    if (!coach || !manager) { msg('Enter the head coach and team manager names.'); return; }
+    $('tsSave').disabled = true;
+    db.rpc('submit_match_team_sheet_with_staff', {
+      p_match_id: Number(matchId), p_starting_player_ids: starters, p_substitute_player_ids: subs,
+      p_head_coach_name: coach, p_team_manager_name: manager,
+      p_assistant_coach_name: $('tsAssist').value.trim() || null,
+      p_team_doctor_name: $('tsDoctor').value.trim() || null,
+      p_physiotherapist_name: $('tsPhysio').value.trim() || null
+    }).then(function (r) {
+      $('tsSave').disabled = false;
+      if (r.error) { msg(r.error.message); return; }
+      msg('Team sheet submitted' + (r.data && r.data.reference_code ? ' (reference ' + r.data.reference_code + ')' : '') + '. The Super Admin will review it.');
+      loadTsSquad(clubId, matchId);
+    });
+  }
+
   db.auth.onAuthStateChange(function () { setTimeout(render, 0); });
   render();
 
@@ -758,13 +1016,16 @@
     if ($('pendingResults')) loadPendingResults();
     if ($('reviewList')) loadReview();
     if ($('squadReview')) loadSquadReview();
+    if ($('teamSheetReview')) loadTeamSheetReview();
     if ($('myPosts')) loadMine();
     if ($('rfMatch') && $('rfMatch').value) loadRefMatch($('rfMatch').value);
     if ($('lvMatch') && $('lvMatch').value) loadLiveMatch($('lvMatch').value);
+    if ($('tsMatch') && $('tsMatch').value && tsClubId) loadTsSquad(tsClubId, $('tsMatch').value);
   }
   db.channel('admin-live')
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_results' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'media_posts' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_events' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'match_team_sheets' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .subscribe();
 })();

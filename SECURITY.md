@@ -59,12 +59,17 @@ system. At the time of writing:
   review to confirm each one checks the caller's role itself (a `SECURITY
   DEFINER` function bypasses Row Level Security, so if one of them doesn't
   check who's calling it, any signed-in — or in some cases anonymous —
-  user could call it directly). One of them, `import_fifa_connect_players`
-  (bulk player import from FIFA Connect), has now been reviewed and wired
-  into the Super Admin panel's existing "Bulk import" screen — it already
-  checks the caller is an active Super Admin itself. The rest are still
-  unreviewed and untouched by this repo's code, so reviewing them is
-  tracked here as a separate, larger piece of work.
+  user could call it directly). `import_fifa_connect_players` (bulk player
+  import from FIFA Connect), `submit_match_team_sheet_with_staff` /
+  `review_match_team_sheet` (Team Official team-sheet submission and Super
+  Admin approval), and `set_user_role` / `set_account_status` /
+  `set_team_official_club` (operational role assignment) have now been
+  reviewed and wired in — each checks the caller's role and account status
+  itself before doing anything. Disciplinary actions, league
+  administration/promotion-relegation, push notifications, platform
+  broadcasts, audit/reporting and data-rights-request functions are still
+  unreviewed and untouched by this repo's code; wiring them in is tracked
+  here as ongoing work, one feature area at a time.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
