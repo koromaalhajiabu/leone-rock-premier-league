@@ -148,6 +148,29 @@ system. At the time of writing:
   since building UI for a role nobody can hold would be dead UI; if
   `CLUB_ADMIN` is meant to exist, it needs its own appointment path first
   (a backend decision, not a frontend one).
+- Both player-transfer systems in this database are dead code for the same
+  reason. `player_transfer_requests` (the richer of the two, with a
+  current-club confirmation, a receiving-club confirmation, then a Super
+  Admin decision) can never receive a first row:
+  `submit_player_transfer_request` requires `system_role = 'CLUB_ADMIN'`,
+  and so does the current-club/receiving-club branch of
+  `confirm_player_transfer_request` — all permanently unreachable, same as
+  above. `complete_player_transfer_request` always raises by design
+  ("transfers complete automatically once the Super Admin approves them")
+  — it is a guard, not something meant to be called. `squad_transfers`
+  (an older, simpler table with just a from/to club and a pending
+  decision) is even less complete: its own RLS denies every row to both
+  `anon` and `authenticated`, and there is no insert/request function for
+  it at all, only `decide_transfer` to approve or reject a row that
+  nothing can ever create. `auto_return_expired_loans` (the existing
+  `return-expired-loans` cron job) and the Super-Admin-callable
+  `return_expired_loans` are correctly guarded and already wired at the
+  database level, but have nothing to ever act on while submission is
+  blocked. None of this was built into the UI, since there is nothing a
+  real caller could do with it yet; re-opening either transfer pipeline
+  needs a backend decision (most likely giving `CLUB_ADMIN` an
+  appointment path, or adding a request function for `squad_transfers`)
+  before a frontend screen would do anything.
 - `submit_match_team_sheet` does not itself check whether a selected
   player is currently serving a disciplinary suspension — only that the
   player is an active, approved squad member for the right club and
