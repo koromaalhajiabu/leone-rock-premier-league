@@ -41,6 +41,28 @@
     try { localStorage.setItem(REMIND_KEY, JSON.stringify(list)); } catch (e) {}
   }
 
+  // Fan identity for polls/predictions: a random per-device key (never tied
+  // to an account) plus a display name the visitor is asked for once.
+  var VOTER_KEY_STORE = 'slfa_voter_key', FAN_NAME_STORE = 'slfa_fan_name';
+  function getVoterKey() {
+    var k = null;
+    try { k = localStorage.getItem(VOTER_KEY_STORE); } catch (e) {}
+    if (!k) {
+      k = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('fan-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+      try { localStorage.setItem(VOTER_KEY_STORE, k); } catch (e) {}
+    }
+    return k;
+  }
+  function getFanName() {
+    var name = null;
+    try { name = localStorage.getItem(FAN_NAME_STORE); } catch (e) {}
+    if (!name) {
+      name = (prompt('Enter a display name for predictions (shown on the leaderboard):') || '').trim();
+      if (name) { try { localStorage.setItem(FAN_NAME_STORE, name); } catch (e) {} }
+    }
+    return name;
+  }
+
   // Tabs
   document.querySelectorAll('[data-tab]').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -63,6 +85,7 @@
           '<h3 class="sub">Results</h3>' + (done.length ? done.map(matchCard).join('') : empty('No results yet.'));
         wireMatchDetails();
         wireReminders();
+        wirePredictions();
       });
   }
   function matchCard(m) {
@@ -70,12 +93,47 @@
     var motm = m.motm_name ? '<div class="meta">Man of the Match: ' + esc(m.motm_name) + (m.motm_jersey_number ? ' (#' + esc(m.motm_jersey_number) + ')' : '') + '</div>' : '';
     var homeFav = isFavorite(m.home_team), awayFav = isFavorite(m.away_team);
     var canRemind = m.match_status === 'SCHEDULED' || m.match_status === 'RESCHEDULED';
+    var kickoffPending = canRemind && new Date(m.match_date).getTime() > Date.now();
     var remind = canRemind ? '<button type="button" class="small remind-btn' + (hasReminder(m.id) ? ' on' : '') + '" data-remind="' + esc(m.id) + '">' +
       (hasReminder(m.id) ? 'Reminder set ✓' : 'Remind me') + '</button>' : '';
+    var predict = kickoffPending ? '<div class="predict" data-predict-match="' + esc(m.id) + '">' +
+      '<div class="scores"><input type="number" min="0" class="pred-home" placeholder="Home"><span>–</span><input type="number" min="0" class="pred-away" placeholder="Away"></div>' +
+      '<button type="button" class="small" data-predict-save="' + esc(m.id) + '">Predict</button>' +
+      '<span class="status predict-msg"></span></div>' : '';
     return '<article class="match' + (homeFav || awayFav ? ' fav-row' : '') + '" data-match="' + esc(m.id) + '" tabindex="0">' +
       '<div class="meta">' + esc(fmt(m.match_date)) + (m.venue ? ' · ' + esc(m.venue) : '') + '</div>' +
       '<div class="teams"><span' + (homeFav ? ' class="fav"' : '') + '>' + esc(m.home_team) + '</span>' + score + '<span' + (awayFav ? ' class="fav"' : '') + '>' + esc(m.away_team) + '</span></div>' +
-      motm + remind + '<div class="detail" hidden></div></article>';
+      motm + remind + predict + '<div class="detail" hidden></div></article>';
+  }
+  function wirePredictions() {
+    document.querySelectorAll('[data-predict-save]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var wrap = btn.closest('.predict');
+        var h = parseInt(wrap.querySelector('.pred-home').value, 10), a = parseInt(wrap.querySelector('.pred-away').value, 10);
+        var msgEl = wrap.querySelector('.predict-msg');
+        if (isNaN(h) || isNaN(a) || h < 0 || a < 0) { msgEl.textContent = 'Enter both scores.'; return; }
+        var fanName = getFanName();
+        if (!fanName) { msgEl.textContent = 'A display name is needed to predict.'; return; }
+        btn.disabled = true;
+        db.rpc('submit_prediction', { p_match_id: Number(btn.dataset.predictSave), p_fan_name: fanName, p_home: h, p_away: a, p_voter_key: getVoterKey() }).then(function (r) {
+          btn.disabled = false;
+          msgEl.textContent = r.error ? r.error.message : 'Prediction saved. Good luck!';
+        });
+      });
+    });
+  }
+  function loadPredictionLeaderboard() {
+    var el = $('predictionLeaderboard');
+    if (!el) return;
+    db.rpc('prediction_leaderboard', { p_league_id: null }).then(function (res) {
+      if (res.error) { el.innerHTML = empty('The leaderboard is not available right now.'); return; }
+      var rows = res.data || [];
+      el.innerHTML = rows.length ? rows.map(function (r, i) {
+        return '<div class="row"><span class="rank">' + (i + 1) + '</span><span class="pname">' + esc(r.fan_name) +
+          '<small>' + esc(r.predictions) + ' prediction(s), ' + esc(r.exact_hits) + ' exact</small></span><span class="pval">' + esc(r.points) + '</span></div>';
+      }).join('') : empty('No predictions scored yet — predict an upcoming fixture from the Matches tab.');
+    });
   }
   function wireReminders() {
     document.querySelectorAll('[data-remind]').forEach(function (btn) {
@@ -358,6 +416,7 @@
     loadLive();
     loadMatches();
     loadTable();
+    loadPredictionLeaderboard();
     loadTeams();
     loadPlayers();
     loadNews();
@@ -374,11 +433,12 @@
         if (pending.loadLive) loadLive();
         if (pending.loadMatches) loadMatches();
         if (pending.loadTable) loadTable();
+        if (pending.loadPredictionLeaderboard) loadPredictionLeaderboard();
         pending = {};
       }, 400);
     }
     db.channel('public-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'matches' }, function () { queue([loadLive, loadMatches, loadTable]); })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'matches' }, function () { queue([loadLive, loadMatches, loadTable, loadPredictionLeaderboard]); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'match_events' }, function () { queue([loadLive]); })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'media_posts' }, function () { loadNews(); })
       .subscribe();

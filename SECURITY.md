@@ -111,6 +111,43 @@ system. At the time of writing:
   audit/reporting and data-rights-request functions are still unreviewed
   and untouched by this repo's code; wiring them in is tracked here as
   ongoing work, one feature area at a time.
+- A further review turned up a second class of gap, distinct from dead
+  code: features that are only **half-built** on the database side, where
+  a write-side `SECURITY DEFINER` function exists but there is no
+  corresponding read path a legitimate caller could use. Match predictions
+  (`submit_prediction` / `prediction_leaderboard`) were complete on both
+  sides and have now been wired into the public viewer. Fan polls
+  (`cast_poll_vote` / `poll_results`), match comments
+  (`submit_match_comment`), and fan misconduct reports
+  (`submit_fan_report`) are not: their tables (`polls`, `poll_options`,
+  `poll_votes`, `match_comments`, `fan_reports`) all deny every row to
+  both `anon` and `authenticated` directly (`qual: false`), and no
+  `SECURITY DEFINER` function exists to list open polls with their
+  options, list a match's approved comments, or list submitted fan
+  reports for review. `poll_results` only works if the caller already
+  knows a `poll_id`, which nothing in this app can discover; the same is
+  true of `match_disputes` (the Super Admin's `decide_match_dispute`
+  correctly checks `app_role() in ('SUPER_ADMIN','DEVELOPER')` and would
+  work, but there is no function to list open disputes to decide on, and
+  the table's only RLS read policy is gated on the same always-false
+  `LEAGUE_ADMIN` condition documented above). These are left unbuilt
+  rather than worked around, since a safe fix needs a new, carefully
+  scoped read-only database function — a backend change, not a frontend
+  wiring job — and is tracked here for a deliberate follow-up.
+- Separately, this review confirmed that **`CLUB_ADMIN` is a structurally
+  dead system role**, not just the one dead code path found earlier
+  (`submit_team_sheet`'s forbidden `CLUB_ADMIN` branch). Both role-granting
+  functions in this app — `set_user_role`'s allowed-role list
+  (`SUPER_ADMIN, REFEREE, MEDIA_OFFICER, DISCIPLINARY_OFFICER,
+  MATCH_COMMISSIONER, TEAM_OFFICIAL, MATCH_DATA_OPERATOR`) and
+  `invite_user`'s identical list — omit `CLUB_ADMIN` entirely, so no
+  account can ever be given that role through this app. That makes every
+  function gated on `app_role() = 'CLUB_ADMIN'` permanently unreachable:
+  `raise_match_dispute`, `respond_to_player_report`, and
+  `club_player_reports`. These are documented here rather than wired up,
+  since building UI for a role nobody can hold would be dead UI; if
+  `CLUB_ADMIN` is meant to exist, it needs its own appointment path first
+  (a backend decision, not a frontend one).
 - `submit_match_team_sheet` does not itself check whether a selected
   player is currently serving a disciplinary suspension — only that the
   player is an active, approved squad member for the right club and
