@@ -110,6 +110,8 @@
       '<div class="btns"><button class="primary" id="asSave">Assign</button></div>' +
       '<h2 class="rt">Final scores awaiting approval</h2><div id="pendingResults" class="muted">Loading…</div>' +
       '<h2 class="rt">Team sheets awaiting approval</h2><div id="teamSheetReview" class="muted">Loading…</div>' +
+      '<h2 class="rt">Match operations alerts</h2><p class="muted">Deadline reminders and compliance alerts sent automatically to referees, team officials, commissioners and data operators (generated every 15 minutes). Unread alerts are listed below; Resend creates a fresh copy for the recipient.</p>' +
+      '<div id="matchOpsList" class="muted">Loading…</div>' +
       leagueAdminBoxHtml() +
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
@@ -152,6 +154,7 @@
 
     loadMatchesForResult();
     loadTeamSheetReview();
+    loadMatchOpsAlerts();
     loadOpRoles(p);
     wireDisciplinary();
     wireLeagueAdmin();
@@ -187,6 +190,36 @@
       var opts = rows.length ? rows.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.club_name) + '</option>'; }).join('') : '<option value="">No clubs yet</option>';
       $('fxHomeClub').innerHTML = '<option value="">Choose a club…</option>' + opts;
       $('fxAwayClub').innerHTML = '<option value="">Choose a club…</option>' + opts;
+    });
+  }
+
+  // ---------- SUPER ADMIN: match operations alerts ----------
+  // generate_match_ops_notifications() runs automatically on a 15-minute
+  // cron job and fills match_ops_notifications; this is just the review
+  // queue for alerts that are still unread, with a Resend action.
+  function loadMatchOpsAlerts() {
+    var el = $('matchOpsList');
+    if (!el) return;
+    db.rpc('list_match_ops_notifications_admin').then(function (r) {
+      if (r.error) { el.innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      el.innerHTML = rows.length ? rows.map(function (n) {
+        return '<div class="post"><strong>' + esc(n.title) + '</strong>' +
+          '<div class="muted">' + esc(n.recipient_name || 'Unknown') + ' · ' + esc(n.recipient_role || '') + ' · ' +
+          esc(n.home_team || '') + ' v ' + esc(n.away_team || '') + '</div>' +
+          '<div>' + esc(n.body) + '</div>' +
+          '<div class="btns"><button class="small" data-resend-notif="' + esc(n.id) + '">Resend</button></div></div>';
+      }).join('') : '<p class="muted">No open match operations alerts.</p>';
+      document.querySelectorAll('[data-resend-notif]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          btn.disabled = true;
+          db.rpc('resend_match_ops_notification', { p_notification_id: btn.dataset.resendNotif }).then(function (res) {
+            btn.disabled = false;
+            if (res.error) { msg(res.error.message); return; }
+            msg('Alert resent to the recipient.'); loadMatchOpsAlerts();
+          });
+        });
+      });
     });
   }
 
@@ -1362,6 +1395,7 @@
     if ($('reviewList')) loadReview();
     if ($('squadReview')) loadSquadReview();
     if ($('teamSheetReview')) loadTeamSheetReview();
+    if ($('matchOpsList')) loadMatchOpsAlerts();
     if ($('myPosts')) loadMine();
     if ($('rfMatch') && $('rfMatch').value) loadRefMatch($('rfMatch').value);
     if ($('lvMatch') && $('lvMatch').value) loadLiveMatch($('lvMatch').value);
@@ -1375,5 +1409,6 @@
     .on('postgres_changes', { event: '*', schema: 'public', table: 'match_team_sheets' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'suspensions' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'disciplinary_actions' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'match_ops_notifications' }, function () { clearTimeout(adminTimer); adminTimer = setTimeout(refreshAdmin, 400); })
     .subscribe();
 })();

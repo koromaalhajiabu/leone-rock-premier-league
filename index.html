@@ -105,6 +105,15 @@
       </div>
       <div class="hero-actions"><button class="share-app" id="alertBtn">Get alerts</button><button class="share-app" id="shareApp">Share</button></div>
       <div class="status" id="alertStatus"></div>
+      <div class="card alert-prefs" id="alertPrefs" hidden>
+        <h2>Alert preferences</h2>
+        <p class="muted">Choose what this device is notified about.</p>
+        <div class="chip-group" id="apTypes"></div>
+        <p class="muted">Follow specific clubs (leave empty to follow all clubs)</p>
+        <div class="chip-group" id="apClubs"></div>
+        <div class="actions"><button type="button" class="small" id="apSave">Save alert preferences</button></div>
+        <div class="status" id="apMsg"></div>
+      </div>
     </div>
     <nav class="tabs" role="tablist" aria-label="League sections">
       <button role="tab" data-tab="live" aria-selected="false">Live</button>

@@ -14,7 +14,7 @@ Settings are in `config.js`. Only the publishable key is used in the browser.
 - `install.js` — "Install app" / Add to Home Screen handling.
 - `sky-theme.js` — the dawn/afternoon/dusk/night background theme.
 - `public.js` — the public viewer (live, matches, table, teams, players, news, alerts).
-- `admin.js` — role-based tools for the Super Admin (including seasons, competition divisions and promotion/relegation), Referee, Media Officer, Team Official, Disciplinary Officer, and Technical Director (Developer).
+- `admin.js` — role-based tools for the Super Admin (including seasons, competition divisions and promotion/relegation, and the match-operations alert queue), Referee, Media Officer, Team Official, Disciplinary Officer, and Technical Director (Developer).
 - `auth-ui.js` — sign in, create account, sign out, and the signed-in name/role display.
 - `sw.js` / `manifest.json` — offline app shell and push notifications.
 

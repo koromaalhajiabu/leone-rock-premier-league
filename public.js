@@ -26,6 +26,21 @@
     return isFavorite(name);
   }
 
+  // Match reminders: this is just the device's own display state so the
+  // button can show "on"/"off" correctly; the real reminder lives server-side
+  // in push_match_reminders, keyed by this device's push subscription endpoint.
+  var REMIND_KEY = 'slfa_match_reminders';
+  function getReminders() {
+    try { return JSON.parse(localStorage.getItem(REMIND_KEY) || '[]'); } catch (e) { return []; }
+  }
+  function hasReminder(id) { return getReminders().indexOf(String(id)) !== -1; }
+  function setReminderState(id, on) {
+    var list = getReminders(), s = String(id), i = list.indexOf(s);
+    if (on && i === -1) list.push(s);
+    if (!on && i !== -1) list.splice(i, 1);
+    try { localStorage.setItem(REMIND_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
   // Tabs
   document.querySelectorAll('[data-tab]').forEach(function (btn) {
     btn.addEventListener('click', function () {
@@ -47,16 +62,43 @@
           '<h3 class="sub">Upcoming</h3>' + (up.length ? up.map(matchCard).join('') : empty('No upcoming matches yet.')) +
           '<h3 class="sub">Results</h3>' + (done.length ? done.map(matchCard).join('') : empty('No results yet.'));
         wireMatchDetails();
+        wireReminders();
       });
   }
   function matchCard(m) {
     var score = m.home_score == null ? '<span class="vs">v</span>' : '<span class="score">' + esc(m.home_score) + ' – ' + esc(m.away_score) + '</span>';
     var motm = m.motm_name ? '<div class="meta">Man of the Match: ' + esc(m.motm_name) + (m.motm_jersey_number ? ' (#' + esc(m.motm_jersey_number) + ')' : '') + '</div>' : '';
     var homeFav = isFavorite(m.home_team), awayFav = isFavorite(m.away_team);
+    var canRemind = m.match_status === 'SCHEDULED' || m.match_status === 'RESCHEDULED';
+    var remind = canRemind ? '<button type="button" class="small remind-btn' + (hasReminder(m.id) ? ' on' : '') + '" data-remind="' + esc(m.id) + '">' +
+      (hasReminder(m.id) ? 'Reminder set ✓' : 'Remind me') + '</button>' : '';
     return '<article class="match' + (homeFav || awayFav ? ' fav-row' : '') + '" data-match="' + esc(m.id) + '" tabindex="0">' +
       '<div class="meta">' + esc(fmt(m.match_date)) + (m.venue ? ' · ' + esc(m.venue) : '') + '</div>' +
       '<div class="teams"><span' + (homeFav ? ' class="fav"' : '') + '>' + esc(m.home_team) + '</span>' + score + '<span' + (awayFav ? ' class="fav"' : '') + '>' + esc(m.away_team) + '</span></div>' +
-      motm + '<div class="detail" hidden></div></article>';
+      motm + remind + '<div class="detail" hidden></div></article>';
+  }
+  function wireReminders() {
+    document.querySelectorAll('[data-remind]').forEach(function (btn) {
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var matchId = btn.dataset.remind, turningOn = !hasReminder(matchId);
+        btn.disabled = true;
+        getPushEndpoint().then(function (endpoint) {
+          if (!endpoint) {
+            btn.disabled = false;
+            alert('Turn on alerts first using the "Get alerts" button above.');
+            return;
+          }
+          return db.rpc('set_push_match_reminder', { p_endpoint: endpoint, p_match_id: Number(matchId), p_enabled: turningOn }).then(function (r) {
+            btn.disabled = false;
+            if (r.error) { alert(r.error.message); return; }
+            setReminderState(matchId, turningOn);
+            btn.classList.toggle('on', turningOn);
+            btn.textContent = turningOn ? 'Reminder set ✓' : 'Remind me';
+          });
+        });
+      });
+    });
   }
 
   // Match details: goals, cards and substitutions, published events only
@@ -232,6 +274,57 @@
     return Uint8Array.from(raw, function (c) { return c.charCodeAt(0); });
   }
   function setAlertStatus(msg) { var el = $('alertStatus'); if (el) el.textContent = msg; }
+  function getPushEndpoint() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return Promise.resolve(null);
+    return navigator.serviceWorker.getRegistration('sw.js').then(function (reg) {
+      if (!reg) return null;
+      return reg.pushManager.getSubscription().then(function (sub) { return sub ? sub.toJSON().endpoint : null; });
+    }).catch(function () { return null; });
+  }
+
+  // Alert preferences: which categories and clubs this device gets pushes for.
+  var ALERT_TYPES = [
+    ['FIXTURES', 'New fixtures'], ['KICKOFF', 'Kick-off'], ['GOALS', 'Goals'], ['CARDS', 'Cards'],
+    ['FULL_TIME', 'Full time'], ['NEWS', 'News'], ['ANNOUNCEMENTS', 'Announcements'], ['MATCH_UPDATES', 'Other updates']
+  ];
+  var alertEndpoint = null;
+  function renderAlertPrefsPanel(selectedTypes, selectedClubs) {
+    var panel = $('alertPrefs');
+    if (!panel) return;
+    panel.hidden = false;
+    $('apTypes').innerHTML = ALERT_TYPES.map(function (t) {
+      var on = selectedTypes.indexOf(t[0]) !== -1;
+      return '<label class="chip"><input type="checkbox" data-type="' + t[0] + '"' + (on ? ' checked' : '') + '> ' + esc(t[1]) + '</label>';
+    }).join('');
+    db.from('league_clubs').select('club_name').eq('is_active', true).order('club_name').then(function (res) {
+      var clubs = (res.data || []).map(function (c) { return c.club_name; });
+      $('apClubs').innerHTML = clubs.length ? clubs.map(function (name) {
+        var on = selectedClubs.indexOf(name) !== -1;
+        return '<label class="chip"><input type="checkbox" data-club="' + esc(name) + '"' + (on ? ' checked' : '') + '> ' + esc(name) + '</label>';
+      }).join('') : empty('No clubs yet.');
+    });
+  }
+  function loadAlertPrefs(endpoint) {
+    alertEndpoint = endpoint;
+    db.rpc('get_push_preferences', { p_endpoint: endpoint }).then(function (res) {
+      var row = (res.data && res.data[0]) || {};
+      renderAlertPrefsPanel(row.alert_types || ALERT_TYPES.map(function (t) { return t[0]; }), row.club_names || []);
+    });
+  }
+  var apSave = $('apSave');
+  if (apSave) {
+    apSave.addEventListener('click', function () {
+      if (!alertEndpoint) { $('apMsg').textContent = 'Turn on alerts first.'; return; }
+      var types = Array.prototype.map.call(document.querySelectorAll('#apTypes [data-type]:checked'), function (el) { return el.dataset.type; });
+      var clubs = Array.prototype.map.call(document.querySelectorAll('#apClubs [data-club]:checked'), function (el) { return el.dataset.club; });
+      if (!types.length) { $('apMsg').textContent = 'Choose at least one alert type.'; return; }
+      $('apMsg').textContent = 'Saving…';
+      db.rpc('set_push_preferences', { p_endpoint: alertEndpoint, p_clubs: clubs, p_alert_types: types }).then(function (r) {
+        $('apMsg').textContent = r.error ? r.error.message : 'Alert preferences saved.';
+      });
+    });
+  }
+
   var alertBtn = $('alertBtn');
   if (alertBtn) {
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
@@ -253,6 +346,7 @@
           return db.from('push_subscriptions').insert([{ user_id: null, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }]).then(function (res) {
             if (res.error && res.error.code !== '23505') throw res.error;
             setAlertStatus('Alerts are on for this device.');
+            loadAlertPrefs(j.endpoint);
           });
         }).catch(function () { setAlertStatus('Could not turn on alerts. Please try again.'); });
       });
@@ -292,4 +386,7 @@
 
   refreshAll();
   subscribeLive();
+  getPushEndpoint().then(function (endpoint) {
+    if (endpoint) { setAlertStatus('Alerts are on for this device.'); loadAlertPrefs(endpoint); }
+  });
 })();

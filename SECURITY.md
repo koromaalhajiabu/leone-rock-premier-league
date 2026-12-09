@@ -88,10 +88,29 @@ system. At the time of writing:
   `league_role_responsibilities` / `league_verification_requests` deny all
   API access outright (`qual: false` for every role) — these tables are
   reachable only with direct database/service-role access, never from this
-  app. Push notifications, platform broadcasts, audit/reporting and
-  data-rights-request functions are still unreviewed and untouched by this
-  repo's code; wiring them in is tracked here as ongoing work, one feature
-  area at a time.
+  app. Push notifications (`get_push_preferences` / `set_push_preferences`
+  / `set_push_clubs` / `set_push_match_reminder`, and the Super Admin's
+  match-operations alert queue via `list_match_ops_notifications_admin` /
+  `resend_match_ops_notification`) have now been reviewed and wired in.
+  Actual push *delivery* (the Web Push HTTP request, signed with the VAPID
+  private key per RFC 8291) already existed before this change, as two
+  Edge Functions (`send-alerts`, `send-league-alerts`) driven by
+  `pg_cron` jobs every 2–5 minutes; the private key is read from the
+  `push_vapid_keys` table only inside those server-side functions (via the
+  service-role key) and is never sent to the browser — only the public key
+  in `config.js` is client-side. This repo's job was therefore to build the
+  missing subscriber-facing preferences UI (alert categories, followed
+  clubs, per-match one-hour reminders) and the admin review queue on top
+  of delivery infrastructure that was already running. `queue_club_alert`
+  / `queue_league_alert` / `alert_user` / `alert_role` / `alert_club_admins`
+  / `alert_super_admins` and the `trg_alert_*` / `club_alert_on_*` triggers
+  that call them are internal, trigger-invoked helpers (e.g. on a new
+  fixture, goal, card, or kickoff) and fire automatically with no frontend
+  wiring needed, the same pattern already confirmed for the disciplinary
+  and standings triggers above. Platform broadcasts beyond these,
+  audit/reporting and data-rights-request functions are still unreviewed
+  and untouched by this repo's code; wiring them in is tracked here as
+  ongoing work, one feature area at a time.
 - `submit_match_team_sheet` does not itself check whether a selected
   player is currently serving a disciplinary suspension — only that the
   player is an active, approved squad member for the right club and
