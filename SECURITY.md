@@ -65,23 +65,33 @@ system. At the time of writing:
   Admin approval), `set_user_role` / `set_account_status` /
   `set_team_official_club` (operational role assignment), and
   `disciplinary_decide` / `overturn_suspension` (Disciplinary Officer
-  fines/bans/rulings and suspension appeals) have now been reviewed and
-  wired in — each checks the caller's role and account status itself
-  before doing anything. The automatic card-based suspension triggers
+  fines/bans/rulings and suspension appeals), `create_season` /
+  `set_current_season` (season management), direct Super-Admin-only table
+  access to `league_division_settings` and `league_movement_records`
+  together with `admin_apply_league_movement` (competition tiers and
+  promotion/relegation), and `admin_save_season_standings` (entering a
+  past season's final table) have now been reviewed and wired in — each
+  checks the caller's role and account status itself before doing
+  anything. The automatic card-based suspension triggers
   (`discipline_on_event`, `discipline_on_full_time`, `sync_suspension_ban`,
-  `club_alert_on_card`) were already firing correctly on the existing
-  live-match tools and needed no frontend change. One dead code path was
-  found and deliberately left unused: `league_admin_disciplinary_cases`
-  and `league_admin_assignments` are gated on `app_role() = 'LEAGUE_ADMIN'`,
-  but `app_role()` always remaps the `LEAGUE_ADMIN` system role to
-  `SUPER_ADMIN` for authorization purposes — so that condition can never
-  be true for any account, and that case-referral feature is unreachable
-  by design (the same pattern as the earlier `submit_team_sheet`/
-  `CLUB_ADMIN` dead code). League administration/promotion-relegation,
-  push notifications, platform broadcasts, audit/reporting and
-  data-rights-request functions are still unreviewed and untouched by
-  this repo's code; wiring them in is tracked here as ongoing work, one
-  feature area at a time.
+  `club_alert_on_card`) and the live-table recalculation trigger
+  (`on_match_result_recalculate_standings`) were already firing correctly
+  on the existing live-match/result tools and needed no frontend change.
+  Two more dead/disabled code paths were found and deliberately left
+  unused, matching the earlier `submit_team_sheet`/`CLUB_ADMIN` pattern:
+  (a) `league_admin_disciplinary_cases` and `league_admin_assignments` are
+  gated on `app_role() = 'LEAGUE_ADMIN'`, but `app_role()` always remaps
+  the `LEAGUE_ADMIN` system role to `SUPER_ADMIN`, so that condition can
+  never be true for any account; and (b) `admin_assign_league_admin` /
+  `admin_revoke_league_admin` always raise an exception by design ("League
+  Administrator is the Super Admin role"), and `league_board_members` /
+  `league_role_responsibilities` / `league_verification_requests` deny all
+  API access outright (`qual: false` for every role) — these tables are
+  reachable only with direct database/service-role access, never from this
+  app. Push notifications, platform broadcasts, audit/reporting and
+  data-rights-request functions are still unreviewed and untouched by this
+  repo's code; wiring them in is tracked here as ongoing work, one feature
+  area at a time.
 - `submit_match_team_sheet` does not itself check whether a selected
   player is currently serving a disciplinary suspension — only that the
   player is an active, approved squad member for the right club and

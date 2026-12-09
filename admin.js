@@ -110,6 +110,7 @@
       '<div class="btns"><button class="primary" id="asSave">Assign</button></div>' +
       '<h2 class="rt">Final scores awaiting approval</h2><div id="pendingResults" class="muted">Loading…</div>' +
       '<h2 class="rt">Team sheets awaiting approval</h2><div id="teamSheetReview" class="muted">Loading…</div>' +
+      leagueAdminBoxHtml() +
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
       disciplinaryBoxHtml() +
@@ -153,6 +154,7 @@
     loadTeamSheetReview();
     loadOpRoles(p);
     wireDisciplinary();
+    wireLeagueAdmin();
     $('resSave').addEventListener('click', function () {
       var id = $('resMatch').value, h = parseInt($('resHome').value, 10), a = parseInt($('resAway').value, 10);
       if (!id || isNaN(h) || isNaN(a)) { msg('Choose a match and enter both scores.'); return; }
@@ -1016,6 +1018,209 @@
       if (r.error) { msg(r.error.message); return; }
       msg('Team sheet submitted' + (r.data && r.data.reference_code ? ' (reference ' + r.data.reference_code + ')' : '') + '. The Super Admin will review it.');
       loadTsSquad(clubId, matchId);
+    });
+  }
+
+  // ---------- SUPER ADMIN: league administration ----------
+  // Seasons, competition divisions/tiers, and promotion/relegation ("league
+  // movement") between competitions in the same pyramid. A real multi-admin
+  // "League Admin" role/case-referral system exists in the database
+  // (league_admin_assignments, league_admin_disciplinary_cases,
+  // league_board_members, league_verification_requests) but is permanently
+  // unreachable: app_role() always remaps the LEAGUE_ADMIN system role to
+  // SUPER_ADMIN, the admin_assign_league_admin/admin_revoke_league_admin
+  // RPCs always raise an exception by design, and the board/role/
+  // verification tables deny all API access outright. See SECURITY.md.
+  function leagueAdminBoxHtml() {
+    return '<h2 class="rt">Seasons</h2><div id="seasonList" class="muted">Loading…</div>' +
+      input('snName', 'New season name (e.g. 2026/27)') +
+      input('snStart', 'Start date', 'date') + input('snEnd', 'End date', 'date') +
+      '<div class="btns"><button class="secondary" id="snSave">Add season</button></div>' +
+      '<h2 class="rt">Competition divisions</h2>' +
+      '<p class="muted">Each competition needs a tier configured here before clubs can be promoted or relegated into or out of it. Only competitions sharing the same pyramid group can exchange clubs.</p>' +
+      '<div id="divisionList" class="muted">Loading…</div>' +
+      '<label for="dvLeague">Competition</label><select id="dvLeague"><option value="">Loading…</option></select>' +
+      '<label for="dvSeason">Season</label><select id="dvSeason"><option value="">Loading…</option></select>' +
+      '<label for="dvTierCode">Tier code</label><select id="dvTierCode">' +
+        ['PREMIER', 'DIVISION_1', 'DIVISION_2', 'DIVISION_3', 'REGIONAL', 'YOUTH', 'OTHER'].map(function (c) {
+          return '<option value="' + c + '">' + c.replace(/_/g, ' ') + '</option>'; }).join('') +
+      '</select>' +
+      input('dvTierRank', 'Tier rank (1 = top division)', 'number', 'min="1" max="20" value="1"') +
+      '<label for="dvPyramid">Pyramid group</label><select id="dvPyramid">' +
+        ['MEN', 'WOMEN', 'YOUTH', 'REGIONAL', 'OPEN'].map(function (c) { return '<option value="' + c + '">' + c + '</option>'; }).join('') +
+      '</select>' +
+      input('dvPromo', 'Automatic promotion spots', 'number', 'min="0" max="30" value="0"') +
+      input('dvReleg', 'Automatic relegation spots', 'number', 'min="0" max="30" value="0"') +
+      input('dvPlayoff', 'Playoff spots', 'number', 'min="0" max="30" value="0"') +
+      '<label><input type="checkbox" id="dvPromoPlayoff"> Promotion playoff enabled</label>' +
+      '<label><input type="checkbox" id="dvRelegPlayoff"> Relegation playoff enabled</label>' +
+      '<div class="btns"><button class="primary" id="dvSave">Save division settings</button></div>' +
+      '<h2 class="rt">Promotion / relegation</h2>' +
+      '<label for="mvClub">Club</label><select id="mvClub"><option value="">Loading…</option></select>' +
+      '<label for="mvFrom">From competition</label><select id="mvFrom"><option value="">Loading…</option></select>' +
+      '<label for="mvTo">To competition</label><select id="mvTo"><option value="">Loading…</option></select>' +
+      '<label for="mvType">Movement type</label><select id="mvType"><option value="PROMOTION">Promotion</option><option value="RELEGATION">Relegation</option><option value="PLAYOFF">Playoff</option><option value="TRANSFER">Transfer</option></select>' +
+      '<label for="mvReason">Reason</label><textarea id="mvReason" rows="2"></textarea>' +
+      '<div class="btns"><button class="secondary" id="mvCreate">Record movement</button></div>' +
+      '<h2 class="rt">Movements awaiting application</h2><div id="mvList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Historical standings (past seasons)</h2>' +
+      '<p class="muted">Paste a past season\'s final table (never the current one, which is always calculated live from match results). Columns, one club per line: pos,club,mp,w,d,l,gf,ga,pts</p>' +
+      '<label for="hsSeason">Season</label><select id="hsSeason"><option value="">Loading…</option></select>' +
+      '<label for="hsLeague">Competition</label><select id="hsLeague"><option value="">Loading…</option></select>' +
+      '<textarea id="hsText" rows="6" placeholder="1,Freetown FC,20,15,3,2,40,12,48"></textarea>' +
+      '<div class="btns"><button class="secondary" id="hsSave">Save historical table</button></div>' +
+      '<div class="status" id="hsMsg"></div>';
+  }
+
+  function wireLeagueAdmin() {
+    loadSeasons();
+    loadLeagueOptionsForAdmin();
+    loadMovementClubOptions();
+    loadDivisions();
+    loadMovements();
+    $('snSave').addEventListener('click', createSeasonHandler);
+    $('dvSave').addEventListener('click', saveDivisionHandler);
+    $('mvCreate').addEventListener('click', createMovementHandler);
+    $('hsSave').addEventListener('click', saveHistoricalHandler);
+  }
+
+  function loadSeasons() {
+    db.from('seasons').select('id, name, start_date, end_date, is_current').order('id', { ascending: false }).then(function (r) {
+      var rows = r.data || [];
+      $('seasonList').innerHTML = rows.length ? rows.map(function (s) {
+        return '<div class="post"><strong>' + esc(s.name) + '</strong>' + (s.is_current ? ' <span class="accent-text">Current</span>' : '') +
+          '<div class="muted">' + esc(s.start_date) + ' to ' + esc(s.end_date) + '</div>' +
+          (s.is_current ? '' : '<div class="btns"><button class="secondary" data-make-current="' + s.id + '">Make current</button></div>') +
+          '</div>';
+      }).join('') : 'No seasons yet.';
+      document.querySelectorAll('[data-make-current]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('Make this the current season? This recalculates every competition\'s live table and scorers for it.')) return;
+          db.rpc('set_current_season', { p_season_id: Number(b.dataset.makeCurrent) }).then(function (res) {
+            msg(res.error ? res.error.message : 'Current season updated.'); loadSeasons(); loadMatchesForResult();
+          });
+        });
+      });
+      $('dvSeason').innerHTML = rows.map(function (s) {
+        return '<option value="' + s.id + '"' + (s.is_current ? ' selected' : '') + '>' + esc(s.name) + (s.is_current ? ' (current)' : '') + '</option>'; }).join('') || '<option value="">No seasons yet</option>';
+      var pastRows = rows.filter(function (s) { return !s.is_current; });
+      $('hsSeason').innerHTML = pastRows.length ? pastRows.map(function (s) { return '<option value="' + s.id + '">' + esc(s.name) + '</option>'; }).join('') : '<option value="">No past seasons yet</option>';
+    });
+  }
+  function createSeasonHandler() {
+    var name = $('snName').value.trim(), start = $('snStart').value, end = $('snEnd').value;
+    if (!name || !start || !end) { msg('Enter the season name and both dates.'); return; }
+    db.rpc('create_season', { p_name: name, p_start: start, p_end: end }).then(function (r) {
+      if (r.error) { msg(r.error.message); return; }
+      msg('Season added.'); $('snName').value = ''; $('snStart').value = ''; $('snEnd').value = ''; loadSeasons();
+    });
+  }
+
+  function loadLeagueOptionsForAdmin() {
+    db.from('leagues').select('id, name, is_active').order('name').then(function (r) {
+      var rows = r.data || [];
+      var opts = rows.map(function (l) { return '<option value="' + l.id + '">' + esc(l.name) + (l.is_active ? '' : ' (inactive)') + '</option>'; }).join('');
+      $('dvLeague').innerHTML = opts || '<option value="">No competitions yet</option>';
+      $('mvFrom').innerHTML = opts || '<option value="">No competitions yet</option>';
+      $('mvTo').innerHTML = opts || '<option value="">No competitions yet</option>';
+      $('hsLeague').innerHTML = opts || '<option value="">No competitions yet</option>';
+    });
+  }
+  function loadMovementClubOptions() {
+    Promise.all([db.from('league_clubs').select('id, club_name, league_id'), db.from('leagues').select('id, name')]).then(function (res) {
+      var leagueNames = {}; (res[1].data || []).forEach(function (l) { leagueNames[l.id] = l.name; });
+      $('mvClub').innerHTML = (res[0].data || []).map(function (c) {
+        return '<option value="' + esc(c.id) + '">' + esc(c.club_name) + ' (' + esc(leagueNames[c.league_id] || '?') + ')</option>'; }).join('') || '<option value="">No clubs yet</option>';
+    });
+  }
+
+  function loadDivisions() {
+    Promise.all([
+      db.from('league_division_settings').select('id, league_id, season_id, tier_code, tier_rank, pyramid_group, promotion_spots, relegation_spots, playoff_spots').order('pyramid_group', { ascending: true }),
+      db.from('leagues').select('id, name'),
+      db.from('seasons').select('id, name')
+    ]).then(function (res) {
+      var rows = res[0].data || [];
+      var leagueNames = {}; (res[1].data || []).forEach(function (l) { leagueNames[l.id] = l.name; });
+      var seasonNames = {}; (res[2].data || []).forEach(function (s) { seasonNames[s.id] = s.name; });
+      $('divisionList').innerHTML = rows.length ? rows.map(function (d) {
+        return '<div class="post"><strong>' + esc(leagueNames[d.league_id] || 'Unknown competition') + '</strong> <span class="muted">' + esc(seasonNames[d.season_id] || '') + '</span>' +
+          '<div class="muted">' + esc(d.pyramid_group) + ' · ' + esc(d.tier_code) + ' (tier ' + d.tier_rank + ') · promotion ' + d.promotion_spots + ', relegation ' + d.relegation_spots + ', playoff ' + d.playoff_spots + '</div></div>';
+      }).join('') : 'No competition divisions configured yet — promotion and relegation cannot be applied until at least two competitions in the same pyramid group have divisions set.';
+    });
+  }
+  function saveDivisionHandler() {
+    var league = $('dvLeague').value, season = $('dvSeason').value;
+    if (!league || !season) { msg('Choose a competition and a season.'); return; }
+    db.from('league_division_settings').upsert({
+      league_id: league, season_id: Number(season), tier_code: $('dvTierCode').value, tier_rank: Number($('dvTierRank').value || 1),
+      pyramid_group: $('dvPyramid').value,
+      promotion_spots: Number($('dvPromo').value || 0), relegation_spots: Number($('dvReleg').value || 0), playoff_spots: Number($('dvPlayoff').value || 0),
+      promotion_playoff: $('dvPromoPlayoff').checked, relegation_playoff: $('dvRelegPlayoff').checked
+    }, { onConflict: 'league_id,season_id' }).then(function (r) {
+      if (r.error) { msg(r.error.message); return; }
+      msg('Division settings saved.'); loadDivisions();
+    });
+  }
+
+  function loadMovements() {
+    db.from('league_movement_records').select('id, club_id, from_league_id, to_league_id, movement_type, reason, decision_status, created_at')
+      .eq('decision_status', 'APPROVED').order('created_at', { ascending: false }).then(function (r) {
+        var rows = r.data || [];
+        if (!rows.length) { $('mvList').innerHTML = 'No movements waiting to be applied.'; return; }
+        Promise.all([db.from('league_clubs').select('id, club_name'), db.from('leagues').select('id, name')]).then(function (res) {
+          var clubNames = {}; (res[0].data || []).forEach(function (c) { clubNames[c.id] = c.club_name; });
+          var leagueNames = {}; (res[1].data || []).forEach(function (l) { leagueNames[l.id] = l.name; });
+          $('mvList').innerHTML = rows.map(function (m) {
+            return '<div class="post"><strong>' + esc(clubNames[m.club_id] || 'Unknown club') + '</strong> <span class="muted">' + esc(m.movement_type) + '</span>' +
+              '<div class="muted">' + esc(leagueNames[m.from_league_id] || '?') + ' → ' + esc(leagueNames[m.to_league_id] || '?') + '</div>' +
+              '<div class="muted">' + esc(m.reason) + '</div>' +
+              '<div class="btns"><button class="primary" data-apply-movement="' + m.id + '">Apply</button></div></div>';
+          }).join('');
+          document.querySelectorAll('[data-apply-movement]').forEach(function (b) {
+            b.addEventListener('click', function () {
+              if (!confirm('Apply this movement now? The club moves competitions immediately and its current-season record in the old competition is archived.')) return;
+              db.rpc('admin_apply_league_movement', { p_movement_id: Number(b.dataset.applyMovement) }).then(function (res) {
+                msg(res.error ? res.error.message : 'Movement applied.'); loadMovements(); loadFixtureClubOptions(); loadMovementClubOptions();
+              });
+            });
+          });
+        });
+      });
+  }
+  function createMovementHandler() {
+    var club = $('mvClub').value, from = $('mvFrom').value, to = $('mvTo').value, type = $('mvType').value, reason = $('mvReason').value.trim();
+    if (!club || !from || !to) { msg('Choose the club and both competitions.'); return; }
+    if (from === to) { msg('The two competitions must be different.'); return; }
+    if (reason.length < 5) { msg('Give a reason of at least 5 characters.'); return; }
+    db.from('seasons').select('id').eq('is_current', true).order('id', { ascending: false }).limit(1).maybeSingle().then(function (s) {
+      if (!s.data) { msg('No current season is configured.'); return null; }
+      return db.from('league_movement_records').insert({
+        season_id: s.data.id, club_id: club, from_league_id: Number(from), to_league_id: Number(to), movement_type: type, reason: reason
+      });
+    }).then(function (r) {
+      if (!r) return;
+      if (r.error) { msg(r.error.message); return; }
+      msg('Movement recorded. Apply it below to move the club now.'); $('mvReason').value = ''; loadMovements();
+    });
+  }
+
+  function saveHistoricalHandler() {
+    var season = $('hsSeason').value, league = $('hsLeague').value, text = $('hsText').value.trim();
+    if (!season) { $('hsMsg').textContent = 'Choose a past season — the current season always uses the live table.'; return; }
+    if (!league) { $('hsMsg').textContent = 'Choose a competition.'; return; }
+    if (!text) { $('hsMsg').textContent = 'Paste the final table.'; return; }
+    var lines = text.replace(/\r\n/g, '\n').split('\n').filter(function (l) { return l.trim() !== ''; });
+    var rows = [];
+    for (var i = 0; i < lines.length; i++) {
+      var parts = lines[i].split(',').map(function (s) { return s.trim(); });
+      if (parts.length < 9 || isNaN(Number(parts[0]))) continue; // tolerate an optional header row
+      rows.push({ pos: Number(parts[0]), club: parts[1], mp: Number(parts[2]), w: Number(parts[3]), d: Number(parts[4]), l: Number(parts[5]), gf: Number(parts[6]), ga: Number(parts[7]), pts: Number(parts[8]) });
+    }
+    if (!rows.length) { $('hsMsg').textContent = 'No valid rows found. Use: pos,club,mp,w,d,l,gf,ga,pts'; return; }
+    db.rpc('admin_save_season_standings', { p_season_id: Number(season), p_league_id: Number(league), p_rows: rows }).then(function (r) {
+      if (r.error) { $('hsMsg').textContent = r.error.message; return; }
+      $('hsMsg').textContent = r.data + ' row(s) saved for this competition and season.'; $('hsText').value = '';
     });
   }
 
