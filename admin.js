@@ -6,15 +6,72 @@
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
     return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
+  // Anchor every injected section before the fixed "Sign out" row (#signOutRow).
+  // A plain `.btns` query would also match nested .btns divs these sections
+  // render inside their own innerHTML, and insertBefore throws if the
+  // reference node isn't a direct child of #signedIn, so this anchors by id instead.
   function box() {
     var b = $('roleTools');
-    if (!b) { b = document.createElement('div'); b.id = 'roleTools'; $('signedIn').insertBefore(b, $('signedIn').querySelector('.btns')); }
+    if (!b) { b = document.createElement('div'); b.id = 'roleTools'; $('signedIn').insertBefore(b, $('signOutRow')); }
     return b;
   }
   function devTabsBox() {
     var t = $('devTabs');
-    if (!t) { t = document.createElement('div'); t.id = 'devTabs'; t.className = 'btns'; $('signedIn').insertBefore(t, $('signedIn').querySelector('.btns')); }
+    if (!t) { t = document.createElement('div'); t.id = 'devTabs'; t.className = 'btns'; $('signedIn').insertBefore(t, $('signOutRow')); }
     return t;
+  }
+  function myDataBox() {
+    var b = $('myDataTools');
+    if (!b) { b = document.createElement('div'); b.id = 'myDataTools'; $('signedIn').insertBefore(b, $('signOutRow')); }
+    return b;
+  }
+  // Shown to every signed-in staff account regardless of role: download my
+  // own data (staff_my_data) and request account deletion
+  // (staff_request_deletion), via privacy_requests for a Technical Director
+  // to action. The one protected owner account instead gets a direct,
+  // immediate self-delete (owner_delete_my_account) — staff_request_deletion
+  // refuses that account by design, since there is no one else to approve it.
+  var OWNER_EMAIL = 'koromaalhajiabu0@gmail.com';
+  function renderMyData(p) {
+    var isOwner = String(p.email || '').toLowerCase() === OWNER_EMAIL;
+    myDataBox().innerHTML =
+      '<h2 class="rt">My data</h2>' +
+      '<div class="btns"><button class="small" id="mdDownload">Download my data</button>' +
+      (isOwner ? '<button class="small danger" id="mdOwnerDelete">Delete my account permanently</button>'
+                : '<button class="small danger" id="mdRequestDelete">Request account deletion</button>') +
+      '</div><div class="status" id="mdMsg"></div>';
+    $('mdDownload').addEventListener('click', function () {
+      $('mdMsg').textContent = 'Preparing…';
+      db.rpc('staff_my_data').then(function (r) {
+        if (r.error) { $('mdMsg').textContent = r.error.message; return; }
+        var blob = new Blob([JSON.stringify(r.data, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a'); a.href = url; a.download = 'my-slfa-data.json'; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        $('mdMsg').textContent = 'Downloaded.';
+      });
+    });
+    var reqBtn = $('mdRequestDelete');
+    if (reqBtn) {
+      reqBtn.addEventListener('click', function () {
+        var note = prompt('Optional note for this deletion request (kept on record):') || '';
+        if (!confirm('Request deletion of your account? A Technical Director reviews this request.')) return;
+        db.rpc('staff_request_deletion', { p_note: note || null }).then(function (r) {
+          $('mdMsg').textContent = r.error ? r.error.message : 'Deletion request submitted.';
+        });
+      });
+    }
+    var ownerBtn = $('mdOwnerDelete');
+    if (ownerBtn) {
+      ownerBtn.addEventListener('click', function () {
+        if (!confirm('This permanently deletes your account right now, with no review afterwards. Continue?')) return;
+        if (!confirm('Are you absolutely sure? This cannot be undone.')) return;
+        db.rpc('owner_delete_my_account').then(function (r) {
+          if (r.error) { $('mdMsg').textContent = r.error.message; return; }
+          db.auth.signOut().then(function () { location.reload(); });
+        });
+      });
+    }
   }
   function msg(text) { var m = $('roleMsg'); if (m) m.textContent = text; }
   // Starting goalkeeper picker: lists a club's registered goalkeepers for the
@@ -62,9 +119,15 @@
 
   function render() {
     currentUser().then(function (p) {
-      if (!p) { var old = $('roleTools'); if (old) old.remove(); var oldTabs = $('devTabs'); if (oldTabs) oldTabs.remove(); return; }
+      if (!p) {
+        var old = $('roleTools'); if (old) old.remove();
+        var oldTabs = $('devTabs'); if (oldTabs) oldTabs.remove();
+        var oldMd = $('myDataTools'); if (oldMd) oldMd.remove();
+        return;
+      }
       var role = String(p.system_role).toUpperCase();
       if (role !== 'DEVELOPER') { var stray = $('devTabs'); if (stray) stray.remove(); }
+      renderMyData(p);
       if (role === 'SUPER_ADMIN') return superAdmin(p);
       if (role === 'MEDIA_OFFICER') return mediaOfficer(p);
       if (role === 'REFEREE') return referee(p);
@@ -849,7 +912,8 @@
         var actions = '';
         if (!isDev && !isMe) {
           actions = isSuperAdmin
-            ? '<div class="btns"><button class="small ' + (active ? 'danger' : '') + '" data-status="' + esc(u.id) + '" data-next="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Restore') + '</button></div>'
+            ? '<div class="btns"><button class="small ' + (active ? 'danger' : '') + '" data-status="' + esc(u.id) + '" data-next="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Restore') + '</button>' +
+              '<button class="small danger" data-delete-account="' + esc(u.id) + '">Delete account</button></div>'
             : '<div class="btns"><button class="small" data-appoint="' + esc(u.id) + '">Appoint as Super Admin</button></div>';
         }
         return '<div class="post"><strong>' + esc(u.full_name || u.email) + (isMe ? ' <span class="muted">(you)</span>' : '') + '</strong>' +
@@ -866,6 +930,15 @@
           if (!confirm('Only one Super Admin / League Administrator is permitted at a time. Continue?')) return;
           db.rpc('set_user_role', { p_user: id, p_role: 'SUPER_ADMIN', p_reason: reason.trim() }).then(function (res) {
             msg(res.error ? res.error.message : 'Appointed as Super Admin and logged.'); loadAccountsDev(p); loadRoleLog();
+          });
+        });
+      });
+      document.querySelectorAll('[data-delete-account]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('Permanently delete this Super Admin / League Administrator account? This cannot be undone.')) return;
+          if (!confirm('Are you absolutely sure? The account and its sign-in are removed immediately.')) return;
+          db.rpc('delete_user_account', { p_user: b.dataset.deleteAccount }).then(function (res) {
+            msg(res.error ? res.error.message : res.data); loadAccountsDev(p); loadRoleLog();
           });
         });
       });

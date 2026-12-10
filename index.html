@@ -79,7 +79,7 @@
       <div id="signedIn" class="hidden">
         <div class="row"><span id="whoName"></span><span class="muted" id="whoRole"></span></div>
 
-        <div class="btns"><button class="secondary" id="signoutBtn">Sign out</button></div>
+        <div class="btns" id="signOutRow"><button class="secondary" id="signoutBtn">Sign out</button></div>
       </div>
 
     </div>
@@ -110,8 +110,22 @@
         <p class="kicker">Sierra Leone Football Association</p>
         <h2 class="title">League Centre</h2>
       </div>
-      <div class="hero-actions"><button class="share-app" id="alertBtn">Get alerts</button><button class="share-app" id="shareApp">Share</button></div>
+      <div class="hero-actions"><button class="share-app" id="alertBtn">Get alerts</button><button class="share-app" id="shareApp">Share</button><button class="share-app" id="myDataBtn">My data</button></div>
       <div class="status" id="alertStatus"></div>
+      <div class="card" id="myDataPanel" hidden>
+        <h2>My data</h2>
+        <p class="muted">Predictions, poll votes, match comments and reports are linked only to a code stored on this device, never to your name or identity. You can view or delete all of it below.</p>
+        <div class="btns"><button type="button" class="secondary" id="myDataView">View my data</button></div>
+        <div id="myDataSummary"></div>
+        <div class="chip-group" id="myDataKinds">
+          <label class="chip"><input type="checkbox" data-kind="predictions" checked> Predictions</label>
+          <label class="chip"><input type="checkbox" data-kind="poll_votes" checked> Poll votes</label>
+          <label class="chip"><input type="checkbox" data-kind="comments" checked> Comments</label>
+          <label class="chip"><input type="checkbox" data-kind="reports" checked> Reports</label>
+        </div>
+        <div class="actions"><button type="button" class="small danger" id="myDataDelete">Delete selected data</button></div>
+        <div class="status" id="myDataMsg"></div>
+      </div>
       <div class="card alert-prefs" id="alertPrefs" hidden>
         <h2>Alert preferences</h2>
         <p class="muted">Choose what this device is notified about.</p>

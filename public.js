@@ -44,11 +44,22 @@
   // Fan identity for polls/predictions: a random per-device key (never tied
   // to an account) plus a display name the visitor is asked for once.
   var VOTER_KEY_STORE = 'slfa_voter_key', FAN_NAME_STORE = 'slfa_fan_name';
+  // The database's data-rights functions (fan_my_data/fan_delete_my_data)
+  // require this exact "v2_" + 64 lowercase hex characters shape, so the
+  // key has to be generated that way from the start, not just unique.
+  function randomHex64() {
+    var bytes = new Uint8Array(32);
+    if (window.crypto && crypto.getRandomValues) { crypto.getRandomValues(bytes); }
+    else { for (var i = 0; i < 32; i++) bytes[i] = Math.floor(Math.random() * 256); }
+    var hex = '';
+    for (var j = 0; j < bytes.length; j++) { hex += bytes[j].toString(16).padStart(2, '0'); }
+    return hex;
+  }
   function getVoterKey() {
     var k = null;
     try { k = localStorage.getItem(VOTER_KEY_STORE); } catch (e) {}
-    if (!k) {
-      k = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('fan-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+    if (!k || !/^v2_[0-9a-f]{64}$/.test(k)) {
+      k = 'v2_' + randomHex64();
       try { localStorage.setItem(VOTER_KEY_STORE, k); } catch (e) {}
     }
     return k;
@@ -379,6 +390,44 @@
       $('apMsg').textContent = 'Saving…';
       db.rpc('set_push_preferences', { p_endpoint: alertEndpoint, p_clubs: clubs, p_alert_types: types }).then(function (r) {
         $('apMsg').textContent = r.error ? r.error.message : 'Alert preferences saved.';
+      });
+    });
+  }
+
+  // My data: a fan's own predictions/poll votes/comments/reports, found and
+  // removed by the same per-device code used to submit them (never a name
+  // or account), via fan_my_data / fan_delete_my_data.
+  var myDataBtn = $('myDataBtn');
+  if (myDataBtn) {
+    myDataBtn.addEventListener('click', function () {
+      $('myDataPanel').hidden = !$('myDataPanel').hidden;
+    });
+  }
+  var myDataView = $('myDataView');
+  if (myDataView) {
+    myDataView.addEventListener('click', function () {
+      $('myDataSummary').textContent = 'Loading…';
+      db.rpc('fan_my_data', { p_voter_key: getVoterKey() }).then(function (r) {
+        if (r.error) { $('myDataSummary').textContent = r.error.message; return; }
+        var d = r.data || {};
+        $('myDataSummary').innerHTML = '<p class="muted">' +
+          (d.predictions || []).length + ' prediction(s) · ' + (d.poll_votes || []).length + ' poll vote(s) · ' +
+          (d.comments || []).length + ' comment(s) · ' + (d.reports || []).length + ' report(s) on this device.</p>';
+      });
+    });
+  }
+  var myDataDelete = $('myDataDelete');
+  if (myDataDelete) {
+    myDataDelete.addEventListener('click', function () {
+      var kinds = Array.prototype.map.call(document.querySelectorAll('#myDataKinds [data-kind]:checked'), function (el) { return el.dataset.kind; });
+      if (!kinds.length) { $('myDataMsg').textContent = 'Choose at least one category to delete.'; return; }
+      if (!confirm('Permanently delete this data from this device\'s history? This cannot be undone.')) return;
+      db.rpc('fan_delete_my_data', { p_voter_key: getVoterKey(), p_kinds: kinds }).then(function (r) {
+        if (r.error) { $('myDataMsg').textContent = r.error.message; return; }
+        var d = r.data || {};
+        $('myDataMsg').textContent = 'Deleted ' + (d.predictions || 0) + ' prediction(s), ' + (d.poll_votes || 0) + ' poll vote(s), ' +
+          (d.comments || 0) + ' comment(s), ' + (d.reports || 0) + ' report(s).';
+        $('myDataSummary').textContent = '';
       });
     });
   }

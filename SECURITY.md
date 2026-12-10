@@ -207,6 +207,57 @@ system. At the time of writing:
   suspended players in the RPC itself) is tracked here as unfinished,
   since it changes a live, security-definer function and deserves its
   own careful change rather than a same-session patch.
+- This review also found and fixed a GDPR self-service defect: `getVoterKey()`
+  (the per-device anonymous identifier used for predictions, poll votes,
+  match comments and fan reports) generated a random UUID or a
+  timestamp-based fallback string, but `fan_my_data`/`fan_delete_my_data`
+  (the fan-facing "view/delete my data" RPCs) require the key to match
+  `^v2_[0-9a-f]{64}$`. A fan's own voter key would never have matched that
+  pattern, silently making their data invisible and undeletable to them
+  through those two functions, even though the functions themselves were
+  complete and correctly guarded. `getVoterKey()` now generates a
+  `v2_`-prefixed 64-character hex key from `crypto.getRandomValues`. With
+  that fixed, a "My data" panel is now wired into the public app (view a
+  summary of, or delete by category, the predictions/poll-votes/comments/
+  reports tied to this device's key) and a parallel "My data" box is wired
+  into every signed-in staff account's admin tools, covering
+  `staff_my_data` (download a JSON export) and `staff_request_deletion`
+  (submit an account-deletion request for a Technical Director to review).
+  The one account that `staff_request_deletion` explicitly refuses to
+  queue — the Super Admin / League Administrator mailbox
+  `koromaalhajiabu0@gmail.com` — instead gets a direct
+  `owner_delete_my_account` button with no review step, matching that
+  function's own narrower, hardcoded scope. Separately, the Developer's
+  account list now exposes `delete_user_account` (Developer-only; can only
+  target the single Super Admin/League Administrator account) as a
+  "Delete account" button next to Suspend/Restore.
+- Wiring the above surfaced a real bug in `admin.js`: the helpers that
+  inject each role's tools (`box()`, `devTabsBox()`, the new `myDataBox()`)
+  all anchored themselves with
+  `$('signedIn').insertBefore(el, $('signedIn').querySelector('.btns'))`.
+  Once any injected section's own markup contained a nested element with
+  class `btns` (as the new "My data" box's button row does),
+  `querySelector('.btns')` could match that nested element instead of the
+  page's fixed Sign-out row, and `insertBefore` throws when the reference
+  node isn't a direct child of the node it's called on — breaking the
+  entire admin tools panel for every signed-in role, not just Developer.
+  Fixed by giving the Sign-out row a stable `id="signOutRow"` in
+  `index.html` and anchoring all three helpers to that id instead of a
+  class match.
+- `club_registration_applications` and `club_profile_change_requests` are a
+  further instance of the "half-built" pattern already documented above for
+  polls/match comments/fan reports/match disputes/squad transfers:
+  `review_club_registration_application` and `review_club_profile_change`
+  are correctly guarded (`SUPER_ADMIN`/`DEVELOPER`) and would act correctly
+  on a known row id, but both tables carry a blanket `deny_api_roles` RLS
+  policy (`qual: false` for both `anon` and `authenticated`, with no
+  exception for any role, Super Admin included) and neither has a listing
+  RPC. Nobody — not even the Super Admin — can discover what rows exist to
+  review. Nothing in this app could ever call `capture_club_registration_application`
+  either, since (per the earlier `CLUB_ADMIN` finding) no account can hold
+  a club-manager role to submit one. Left undocumented-but-dead rather than
+  wired, pending a backend decision on how these rows would ever be
+  created or listed.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
