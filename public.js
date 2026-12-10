@@ -12,8 +12,13 @@
   }
   function empty(msg) { return '<p class="muted empty">' + msg + '</p>'; }
 
-  // Favorite club: remembered on this device only, no account needed.
+  // Favorite club: always remembered on this device, no account needed.
+  // When signed in, a favorite is additionally synced to the account via
+  // toggle_favorite_club, so it's also known server-side (and merged back in
+  // on load, below) — but the device copy stays the source of truth here,
+  // since most visitors use this anonymously.
   var FAV_KEY = 'slfa_favorite_clubs';
+  var clubIdByName = {}, clubNameById = {};
   function getFavorites() {
     try { return JSON.parse(localStorage.getItem(FAV_KEY) || '[]'); } catch (e) { return []; }
   }
@@ -23,7 +28,34 @@
     var i = favs.indexOf(name);
     if (i === -1) { favs.push(name); } else { favs.splice(i, 1); }
     try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) {}
+    var clubId = clubIdByName[name];
+    if (clubId) {
+      db.auth.getUser().then(function (u) {
+        if (u.data && u.data.user) db.rpc('toggle_favorite_club', { p_club_id: clubId });
+      });
+    }
     return isFavorite(name);
+  }
+  // Pull this account's server-side favorites in (once per sign-in) so a fan
+  // who favorited a club on another device sees it here too.
+  var favSyncedFor = null;
+  function syncServerFavorites() {
+    db.auth.getUser().then(function (u) {
+      var uid = u.data && u.data.user && u.data.user.id;
+      if (!uid || uid === favSyncedFor) return;
+      favSyncedFor = uid;
+      db.from('user_favorite_clubs').select('club_id').then(function (r) {
+        var favs = getFavorites(), changed = false;
+        (r.data || []).forEach(function (row) {
+          var name = clubNameById[row.club_id];
+          if (name && favs.indexOf(name) === -1) { favs.push(name); changed = true; }
+        });
+        if (changed) {
+          try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) {}
+          loadTeams(); loadTable(); loadMatches();
+        }
+      });
+    });
   }
 
   // Match reminders: this is just the device's own display state so the
@@ -260,6 +292,8 @@
     db.from('league_clubs').select('id, club_name, logo_url').eq('is_active', true).order('club_name')
       .then(function (res) {
         if (res.error || !(res.data || []).length) { $('teamGrid').innerHTML = empty('Teams will appear here once they are added.'); return; }
+        clubIdByName = {}; clubNameById = {};
+        res.data.forEach(function (c) { clubIdByName[c.club_name] = c.id; clubNameById[c.id] = c.club_name; });
         $('teamGrid').innerHTML = res.data.map(function (c) {
           var fav = isFavorite(c.club_name);
           return '<div class="team' + (fav ? ' favorited' : '') + '" data-club="' + esc(c.club_name) + '">' + badge(c.logo_url, c.club_name) +
@@ -267,6 +301,7 @@
             '<button class="fav-star' + (fav ? ' on' : '') + '" aria-label="Favorite ' + esc(c.club_name) + '" data-fav="' + esc(c.club_name) + '">' + (fav ? '★' : '☆') + '</button></div>';
         }).join('');
         wireFavorites();
+        syncServerFavorites();
       });
   }
   function wireFavorites() {
@@ -495,6 +530,7 @@
 
   refreshAll();
   subscribeLive();
+  db.auth.onAuthStateChange(function () { favSyncedFor = null; syncServerFavorites(); });
   getPushEndpoint().then(function (endpoint) {
     if (endpoint) { setAlertStatus('Alerts are on for this device.'); loadAlertPrefs(endpoint); }
   });

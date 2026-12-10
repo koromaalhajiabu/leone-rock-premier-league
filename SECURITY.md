@@ -258,6 +258,43 @@ system. At the time of writing:
   a club-manager role to submit one. Left undocumented-but-dead rather than
   wired, pending a backend decision on how these rows would ever be
   created or listed.
+- A further group of smaller fixes: `set_match_motm` (Man of the Match,
+  previously only ever displayed via `motm_name`/`motm_jersey_number` on the
+  match card, with nothing to set it) is now wired as a picker, grouped by
+  club squad, shown to the main referee once their match has a final score
+  and to the Super Admin from the live-match panel — matching the
+  function's own guard, which refuses a Match Commissioner and any role
+  other than the assigned referee or Super Admin. `toggle_favorite_club`
+  (an account-level favourite club, as opposed to the existing
+  device-only favourite) is now wired into the public app: favouriting
+  still always writes to this device's local storage first, since most
+  visitors use the app anonymously, but a signed-in account's favourites
+  are now also synced to the server and pulled back in on sign-in, so a
+  favourite set on one device appears on another. `admin_upsert_competition`
+  (full competition CRUD — name, format, category, season, dates, venue)
+  had no screen at all; competitions could previously only be created by
+  direct database access. A "Competitions" section is now wired into the
+  Super Admin tools, and this surfaced a real bug while testing it: the
+  save handler cleared its own success message immediately after setting
+  it, because `resetCompetitionForm()` (which blanks the status line
+  as part of clearing the form for a new entry) ran *after* the message
+  was set rather than before — fixed by reordering so the message is set
+  last.
+- `cup_ties` turned out to be the same "half-built" pattern documented
+  above for polls/match comments/fan reports/match disputes/squad
+  transfers/club registration applications: `admin_save_cup_tie` and
+  `admin_advance_cup_tie` are correctly guarded (`SUPER_ADMIN`-only) and
+  work correctly against a known tie id, but the table itself carries a
+  blanket `deny_api_roles` RLS policy (`qual: false` for both `anon` and
+  `authenticated`, no exception for any role) and there is no listing RPC.
+  A cup-bracket admin screen was drafted and then deliberately not shipped
+  once this was found: without any way to list existing ties, a Super
+  Admin would have no way to see which brackets already exist, pick a
+  "next tie" to chain a round into, or find the id needed to advance a
+  tie's winner — the screen would always show "no ties yet" even after
+  ties were saved, which is worse than not building it. Wiring this
+  properly needs a listing RPC (or an RLS exception for Super Admin reads)
+  added at the database level first.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to

@@ -182,6 +182,11 @@
         input('lvMinute', 'Minute', 'number', 'min="0" max="130"') +
         '<div class="btns"><button class="primary" id="lvAdd">Record event</button></div>' +
       '</div>' +
+      '<div id="lvMotmBox" class="hidden">' +
+        '<h2 class="rt">Man of the Match</h2>' +
+        '<label for="lvMotm">Player</label><select id="lvMotm"><option value="">No Man of the Match</option></select>' +
+        '<div class="btns"><button class="primary" id="lvMotmSave">Save</button></div>' +
+      '</div>' +
       '<h2 class="rt">Assign a referee</h2>' +
       '<label for="asMatch">Match</label><select id="asMatch"><option value="">Loading…</option></select>' +
       '<label for="asRef">Referee</label><select id="asRef"><option value="">Loading referees…</option></select>' +
@@ -191,6 +196,7 @@
       '<h2 class="rt">Match operations alerts</h2><p class="muted">Deadline reminders and compliance alerts sent automatically to referees, team officials, commissioners and data operators (generated every 15 minutes). Unread alerts are listed below; Resend creates a fresh copy for the recipient.</p>' +
       '<div id="matchOpsList" class="muted">Loading…</div>' +
       leagueAdminBoxHtml() +
+      competitionsBoxHtml() +
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
       disciplinaryBoxHtml() +
@@ -247,6 +253,7 @@
     loadOpRoles(p);
     wireDisciplinary();
     wireLeagueAdmin();
+    wireCompetitions();
     loadRoleAccessRequests();
     wireBroadcast();
     loadAdminAuditLog();
@@ -587,6 +594,13 @@
         loadLiveMatch($('lvMatch').value);
       });
     });
+    $('lvMotmSave').addEventListener('click', function () {
+      var id = $('lvMatch').value; if (!id) { msg('Choose a match.'); return; }
+      var playerId = $('lvMotm').value || null;
+      db.rpc('set_match_motm', { p_match_id: Number(id), p_player_id: playerId ? Number(playerId) : null }).then(function (res) {
+        msg(res.error ? res.error.message : (playerId ? 'Man of the Match saved.' : 'Man of the Match cleared.'));
+      });
+    });
   }
   var liveEvents = [];
   // Named differently from the Referee section's goalsFor below: two function
@@ -608,12 +622,15 @@
   }
   function loadLiveMatch(id) {
     if (!id) { $('lvPanel').classList.add('hidden'); return; }
-    db.from('matches').select('id, home_team, away_team, match_status').eq('id', id).maybeSingle().then(function (r) {
+    db.from('matches').select('id, home_team, away_team, match_status, motm_player_id').eq('id', id).maybeSingle().then(function (r) {
       liveMatch = r.data;
       if (!liveMatch) return;
       $('lvTeam').innerHTML = '<option>' + esc(liveMatch.home_team) + '</option><option>' + esc(liveMatch.away_team) + '</option>';
       $('lvPanel').classList.toggle('hidden', liveMatch.match_status !== 'LIVE');
-      if (liveMatch.match_status !== 'LIVE' && liveMatch.match_status !== 'FT' && liveMatch.match_status !== 'FINISHED') {
+      var finished = liveMatch.match_status === 'FT' || liveMatch.match_status === 'FINISHED';
+      $('lvMotmBox').classList.toggle('hidden', !finished);
+      if (finished) loadMotmBox('lvMotm', id, liveMatch.home_team, liveMatch.away_team, liveMatch.motm_player_id);
+      if (liveMatch.match_status !== 'LIVE' && !finished) {
         loadGkOptions(liveMatch.home_team, 'lvGkHome'); loadGkOptions(liveMatch.away_team, 'lvGkAway');
       }
       db.from('match_events').select('event_type, team_name, player_name, minute').eq('match_id', String(id)).order('minute', { ascending: true })
@@ -985,6 +1002,11 @@
         input('rfMinute', 'Minute', 'number', 'min="0" max="130"') +
         '<div class="btns"><button class="primary" id="rfAdd">Record event</button></div>' +
       '</div>' +
+      '<div id="rfMotmBox" class="hidden">' +
+        '<h2 class="rt">Man of the Match</h2>' +
+        '<label for="rfMotm">Player</label><select id="rfMotm"><option value="">No Man of the Match</option></select>' +
+        '<div class="btns"><button class="primary" id="rfMotmSave">Save</button></div>' +
+      '</div>' +
       '<div class="status" id="roleMsg"></div>';
 
     (isDev
@@ -1036,15 +1058,50 @@
         loadRefMatch(id);
       });
     });
+    $('rfMotmSave').addEventListener('click', function () {
+      var id = $('rfMatch').value; if (!id) { msg('Choose a match.'); return; }
+      var playerId = $('rfMotm').value || null;
+      db.rpc('set_match_motm', { p_match_id: Number(id), p_player_id: playerId ? Number(playerId) : null }).then(function (res) {
+        msg(res.error ? res.error.message : (playerId ? 'Man of the Match saved.' : 'Man of the Match cleared.'));
+      });
+    });
+  }
+  // Shown once a match has a final score, for the main referee or a Super
+  // Admin to pick (or clear) the Man of the Match from either club's squad.
+  function loadMotmBox(selectId, matchId, homeTeam, awayTeam, currentId) {
+    var sel = $(selectId); if (!sel) return;
+    db.from('league_clubs').select('id, club_name').in('club_name', [homeTeam, awayTeam]).then(function (r) {
+      var clubIds = (r.data || []).map(function (c) { return c.id; });
+      var clubName = {}; (r.data || []).forEach(function (c) { clubName[c.id] = c.club_name; });
+      if (!clubIds.length) return;
+      return db.from('club_squad').select('id, player_name, jersey_number, club_id').in('club_id', clubIds).eq('status', 'Active').order('player_name').then(function (sq) {
+        var rows = sq.data || [];
+        if (!sel) return;
+        var groups = {};
+        rows.forEach(function (pl) {
+          var key = clubName[pl.club_id] || '';
+          (groups[key] = groups[key] || []).push(pl);
+        });
+        sel.innerHTML = '<option value="">No Man of the Match</option>' + [homeTeam, awayTeam].map(function (team) {
+          return (groups[team] || []).length ? '<optgroup label="' + esc(team) + '">' + groups[team].map(function (pl) {
+            return '<option value="' + esc(pl.id) + '">' + esc(pl.player_name) + (pl.jersey_number ? ' (#' + esc(pl.jersey_number) + ')' : '') + '</option>';
+          }).join('') + '</optgroup>' : '';
+        }).join('');
+        sel.value = currentId ? String(currentId) : '';
+      });
+    });
   }
   function goalsFor(team) { return refEvents.filter(function (e) { return e.event_type === 'goal' && e.team_name === team; }).length; }
   function loadRefMatch(id) {
     if (!id) { $('rfPanel').classList.add('hidden'); return; }
-    db.from('matches').select('id, home_team, away_team, match_status').eq('id', id).maybeSingle().then(function (r) {
+    db.from('matches').select('id, home_team, away_team, match_status, motm_player_id').eq('id', id).maybeSingle().then(function (r) {
       var m = r.data; if (!m) return;
       $('rfTeam').innerHTML = '<option>' + esc(m.home_team) + '</option><option>' + esc(m.away_team) + '</option>';
       $('rfPanel').classList.toggle('hidden', m.match_status !== 'LIVE');
-      if (m.match_status !== 'LIVE' && m.match_status !== 'FT' && m.match_status !== 'FINISHED') {
+      var finished = m.match_status === 'FT' || m.match_status === 'FINISHED';
+      $('rfMotmBox').classList.toggle('hidden', !finished);
+      if (finished) loadMotmBox('rfMotm', id, m.home_team, m.away_team, m.motm_player_id);
+      if (m.match_status !== 'LIVE' && !finished) {
         loadGkOptions(m.home_team, 'rfGkHome'); loadGkOptions(m.away_team, 'rfGkAway');
       }
       db.from('match_events').select('id, event_type, team_name, player_name, player_off_name, minute').eq('match_id', String(id)).order('minute', { ascending: true }).then(function (e) {
@@ -1442,6 +1499,85 @@
     db.rpc('admin_save_season_standings', { p_season_id: Number(season), p_league_id: Number(league), p_rows: rows }).then(function (r) {
       if (r.error) { $('hsMsg').textContent = r.error.message; return; }
       $('hsMsg').textContent = r.data + ' row(s) saved for this competition and season.'; $('hsText').value = '';
+    });
+  }
+
+  // ---------- COMPETITIONS (admin_upsert_competition) ----------
+  function competitionsBoxHtml() {
+    return '<h2 class="rt">Competitions</h2>' +
+      '<p class="muted">The official name, format and category for each league or cup. A competition must exist here, as an active LEAGUE, before fixtures can be added to it in "Add a fixture" above, or as an active CUP before it can have a bracket below.</p>' +
+      '<div id="competitionList" class="muted">Loading…</div>' +
+      '<input type="hidden" id="cpId">' +
+      input('cpName', 'Competition name') +
+      '<label for="cpType">Format</label><select id="cpType"><option value="LEAGUE">League</option><option value="CUP">Cup</option><option value="YOUTH">Youth</option><option value="FUTSAL">Futsal</option><option value="OTHER">Other</option></select>' +
+      '<label for="cpGender">Category</label><select id="cpGender"><option value="MEN">Men</option><option value="WOMEN">Women</option><option value="MIXED">Mixed</option><option value="OPEN">Open</option></select>' +
+      '<label for="cpSeason">Season (optional)</label><select id="cpSeason"><option value="">None</option></select>' +
+      input('cpSortOrder', 'Display order', 'number', 'min="0" value="10"') +
+      '<label class="check-row" for="cpActive"><input type="checkbox" id="cpActive" checked> Active</label>' +
+      input('cpStart', 'Start date (optional)', 'date') + input('cpEnd', 'End date (optional)', 'date') +
+      input('cpVenue', 'Venue (optional)') +
+      '<label for="cpDesc">Description (optional)</label><textarea id="cpDesc" rows="2"></textarea>' +
+      input('cpLogo', 'Logo link (optional)', 'url') +
+      '<label for="cpFormat">Format details (optional)</label><textarea id="cpFormat" rows="2"></textarea>' +
+      '<div class="btns"><button class="primary" id="cpSave">Save competition</button><button class="secondary hidden" id="cpCancel">Cancel edit</button></div>' +
+      '<div class="status" id="cpMsg"></div>';
+  }
+  function wireCompetitions() {
+    loadCompetitionSeasonOptions();
+    loadCompetitionList();
+    $('cpSave').addEventListener('click', saveCompetitionHandler);
+    $('cpCancel').addEventListener('click', resetCompetitionForm);
+  }
+  function loadCompetitionSeasonOptions() {
+    db.from('seasons').select('id, name, is_current').order('id', { ascending: false }).then(function (r) {
+      $('cpSeason').innerHTML = '<option value="">None</option>' + (r.data || []).map(function (s) {
+        return '<option value="' + s.id + '">' + esc(s.name) + (s.is_current ? ' (current)' : '') + '</option>'; }).join('');
+    });
+  }
+  function loadCompetitionList() {
+    db.from('leagues').select('id, name, competition_type, gender_category, is_active, sort_order').order('sort_order').then(function (r) {
+      var rows = r.data || [];
+      $('competitionList').innerHTML = rows.length ? rows.map(function (c) {
+        return '<div class="post"><strong>' + esc(c.name) + '</strong>' + (c.is_active ? '' : ' <span class="muted">(inactive)</span>') +
+          '<div class="muted">' + esc(c.competition_type) + ' · ' + esc(c.gender_category) + ' · order ' + esc(c.sort_order) + '</div>' +
+          '<div class="btns"><button class="small" data-edit-comp="' + esc(c.id) + '">Edit</button></div></div>';
+      }).join('') : 'No competitions yet.';
+      document.querySelectorAll('[data-edit-comp]').forEach(function (b) {
+        b.addEventListener('click', function () { loadCompetitionIntoForm(b.dataset.editComp); });
+      });
+    });
+  }
+  function loadCompetitionIntoForm(id) {
+    db.from('leagues').select('id, name, competition_type, gender_category, description, logo_url, sort_order, is_active, season_id, start_date, end_date, venue, format_details').eq('id', id).maybeSingle().then(function (r) {
+      var c = r.data; if (!c) return;
+      $('cpId').value = c.id; $('cpName').value = c.name || ''; $('cpType').value = c.competition_type || 'LEAGUE';
+      $('cpGender').value = c.gender_category || 'MEN'; $('cpSeason').value = c.season_id || '';
+      $('cpSortOrder').value = c.sort_order || 10; $('cpActive').checked = !!c.is_active;
+      $('cpStart').value = c.start_date || ''; $('cpEnd').value = c.end_date || ''; $('cpVenue').value = c.venue || '';
+      $('cpDesc').value = c.description || ''; $('cpLogo').value = c.logo_url || ''; $('cpFormat').value = c.format_details || '';
+      $('cpCancel').classList.remove('hidden');
+      $('cpMsg').textContent = 'Editing "' + c.name + '" — save to update it, or cancel to add a new competition instead.';
+    });
+  }
+  function resetCompetitionForm() {
+    ['cpId','cpName','cpSortOrder','cpStart','cpEnd','cpVenue','cpDesc','cpLogo','cpFormat'].forEach(function (x) { $(x).value = ''; });
+    $('cpSortOrder').value = 10; $('cpType').value = 'LEAGUE'; $('cpGender').value = 'MEN'; $('cpSeason').value = '';
+    $('cpActive').checked = true; $('cpCancel').classList.add('hidden'); $('cpMsg').textContent = '';
+  }
+  function saveCompetitionHandler() {
+    var name = $('cpName').value.trim();
+    if (!name) { $('cpMsg').textContent = 'Enter the competition name.'; return; }
+    db.rpc('admin_upsert_competition', {
+      p_id: $('cpId').value ? Number($('cpId').value) : null, p_name: name, p_type: $('cpType').value, p_gender: $('cpGender').value,
+      p_description: $('cpDesc').value.trim() || null, p_logo_url: $('cpLogo').value.trim() || null,
+      p_sort_order: Number($('cpSortOrder').value || 10), p_is_active: $('cpActive').checked,
+      p_season_id: $('cpSeason').value ? Number($('cpSeason').value) : null,
+      p_start_date: $('cpStart').value || null, p_end_date: $('cpEnd').value || null,
+      p_venue: $('cpVenue').value.trim() || null, p_format_details: $('cpFormat').value.trim() || null
+    }).then(function (r) {
+      if (r.error) { $('cpMsg').textContent = r.error.message; return; }
+      resetCompetitionForm(); $('cpMsg').textContent = 'Competition saved.';
+      loadCompetitionList(); loadLeagueOptionsForAdmin(); loadFixtureClubOptions();
     });
   }
 
