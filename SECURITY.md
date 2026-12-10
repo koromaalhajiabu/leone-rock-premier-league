@@ -171,6 +171,33 @@ system. At the time of writing:
   needs a backend decision (most likely giving `CLUB_ADMIN` an
   appointment path, or adding a request function for `squad_transfers`)
   before a frontend screen would do anything.
+- A further group of functions turned out to be fully complete and
+  correctly guarded on both the write and read side, and have now been
+  wired in: `admin_audit_feed`/`developer_audit_feed`/
+  `admin_activity_audit_feed` (an audit log covering account-status,
+  role, league-pause, result-change, league-verification, club-profile
+  and export activity, shown to the Super Admin and separately to the
+  Developer), `publish_platform_broadcast`/`get_platform_broadcast_history`
+  (a Super Admin/Developer broadcast tool that reaches a chosen audience
+  role in-app and reuses the Phase 4 push-delivery pipeline), and
+  `review_role_access_request` (approves or rejects a pending role
+  application and assigns the role itself). That last one needed a
+  missing half completing: the review side and its `role_access_requests`
+  read policy were ready, but nothing in this app ever created a request
+  — `capture_role_access_request` only fires when a new Supabase Auth
+  account's signup metadata carries `registration_type: 'role_request'`
+  and `requested_role: 'REFEREE'`, and the sign-up form never sent that.
+  The public sign-up form now has an "Apply to become a Match Official"
+  option that sends it, completing the loop end to end.
+- `analytics_summary` (usage counts from `app_events`) and
+  `match_audit_entries`/`match_audit_trail` (a per-match drill-down, as
+  distinct from the system-wide feeds above) remain unwired. The former
+  needs `log_app_event` calls added at the events it already has a
+  whitelist for (tab switches, predictions, favourites, match detail
+  views) before it would show anything; the latter would sit naturally
+  as a "history" view on an individual match once a screen exists to pick
+  one match out for review. Both are tracked here as small, contained
+  follow-ups rather than built into this pass.
 - `submit_match_team_sheet` does not itself check whether a selected
   player is currently serving a disciplinary suspension — only that the
   player is an active, approved squad member for the right club and

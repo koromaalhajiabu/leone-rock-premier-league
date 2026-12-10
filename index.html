@@ -61,10 +61,17 @@
         <div id="createBox" class="hidden">
           <label for="fullName">Full name</label>
           <input id="fullName" type="text" autocomplete="name">
+          <label class="check-row" for="applyReferee"><input type="checkbox" id="applyReferee"> Apply to become a Match Official (Referee)</label>
+          <div id="refereeApplyBox" class="hidden">
+            <label for="refereePhone">Contact phone (optional)</label>
+            <input id="refereePhone" type="tel" autocomplete="tel">
+            <label for="refereeNotes">Why would you like to officiate? (optional)</label>
+            <textarea id="refereeNotes" rows="3"></textarea>
+          </div>
           <div class="btns">
             <button class="primary" id="createBtn">Create my account</button>
           </div>
-          <p class="muted">A new account can view the league. A Technical Director must assign your role before you can make changes.</p>
+          <p class="muted">A new account can view the league. A Technical Director must assign your role before you can make changes, unless you apply to become a Match Official above — the Super Admin then reviews your application.</p>
         </div>
         <div class="status" id="authStatus"></div>
       </div>

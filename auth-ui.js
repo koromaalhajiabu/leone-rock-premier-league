@@ -18,6 +18,13 @@
     $('authStatus').textContent = '';
   });
 
+  var applyReferee = $('applyReferee');
+  if (applyReferee) {
+    applyReferee.addEventListener('change', function () {
+      $('refereeApplyBox').classList.toggle('hidden', !applyReferee.checked);
+    });
+  }
+
   $('signinBtn').addEventListener('click', function () {
     var email = $('email').value.trim(), password = $('password').value;
     if (!email || !password) { $('authStatus').textContent = 'Enter your email and password.'; return; }
@@ -34,10 +41,19 @@
     var password = $('password').value;
     if (!email || password.length < 12) { $('authStatus').textContent = 'Enter an email and a password of at least 12 characters above.'; return; }
     $('authStatus').textContent = 'Creating account…';
-    db.auth.signUp({ email: email, password: password, options: { data: { full_name: $('fullName').value.trim() } } })
+    var meta = { full_name: $('fullName').value.trim() };
+    if (applyReferee && applyReferee.checked) {
+      meta.registration_type = 'role_request';
+      meta.requested_role = 'REFEREE';
+      meta.contact_phone = $('refereePhone').value.trim();
+      meta.application_notes = $('refereeNotes').value.trim();
+    }
+    db.auth.signUp({ email: email, password: password, options: { data: meta } })
       .then(function (res) {
         if (res.error) { $('authStatus').textContent = res.error.message; return; }
-        $('authStatus').textContent = 'Account created. Check your email to confirm it, then sign in.';
+        $('authStatus').textContent = (applyReferee && applyReferee.checked)
+          ? 'Account created and your Match Official application was sent. Check your email to confirm your account, then sign in.'
+          : 'Account created. Check your email to confirm it, then sign in.';
         $('password').value = '';
       });
   });

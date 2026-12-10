@@ -37,6 +37,21 @@
     return '<label for="' + id + '">' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" ' + (extra || '') + '>';
   }
 
+  // Shared audit-feed rendering: admin_audit_feed / developer_audit_feed /
+  // admin_activity_audit_feed all return the same {at, area, actor, action,
+  // summary, reason} shape as jsonb, so one renderer covers every caller.
+  function renderAuditFeed(elId, rows) {
+    var el = $(elId);
+    if (!el) return;
+    el.innerHTML = rows.length ? rows.slice(0, 150).map(function (e) {
+      return '<div class="post"><strong>' + esc(e.area || '') + '</strong> <span class="muted">' + esc(fmtDate(e.at)) + '</span>' +
+        '<div class="muted">' + esc(e.actor || 'Unknown') + ' · ' + esc(e.action || '') + '</div>' +
+        '<div>' + esc(e.summary || '') + '</div>' +
+        (e.reason ? '<div class="muted">Reason: ' + esc(e.reason) + '</div>' : '') + '</div>';
+    }).join('') : '<p class="muted">No activity recorded in this period.</p>';
+  }
+  function fmtDate(d) { try { return new Date(d).toLocaleString(); } catch (e) { return d || ''; } }
+
   function currentUser() {
     return db.auth.getUser().then(function (u) {
       if (!u.data || !u.data.user) return null;
@@ -116,6 +131,17 @@
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
       disciplinaryBoxHtml() +
+      '<h2 class="rt">Match official applications</h2><p class="muted">Fans can apply to become a Match Official from the public sign-up form. Approving one assigns the Referee role immediately.</p>' +
+      '<div id="roleAccessList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Platform broadcasts</h2><p class="muted">Send an in-app and push notification to every account of a chosen role, or to everyone.</p>' +
+      input('bcTitle', 'Title') +
+      '<label for="bcBody">Message</label><textarea id="bcBody" rows="3"></textarea>' +
+      '<label for="bcAudience">Audience</label><select id="bcAudience"><option value="ALL">Everyone</option><option value="SUPER_ADMIN">Super Admin</option><option value="REFEREE">Referees</option><option value="MATCH_COMMISSIONER">Match Commissioners</option><option value="TEAM_OFFICIAL">Team Officials</option><option value="MATCH_DATA_OPERATOR">Match Data Operators</option><option value="MEDIA_OFFICER">Media Officers</option><option value="DISCIPLINARY_OFFICER">Disciplinary Officers</option></select>' +
+      input('bcUrl', 'Link when tapped (optional, e.g. super-admin.html)') +
+      '<div class="btns"><button class="primary" id="bcSave">Send broadcast</button></div>' +
+      '<div id="bcHistory" class="muted">Loading…</div>' +
+      '<h2 class="rt">Audit log</h2><p class="muted">Every account-status, role, league-pause and result-change action across the system, last 90 days.</p>' +
+      '<div id="adminAuditLog" class="muted">Loading…</div>' +
       '<h2 class="rt">News awaiting approval</h2><div id="reviewList" class="muted">Loading…</div>' +
       '<h2 class="rt">Register a player</h2>' +
       '<label for="spClub">Club</label><select id="spClub"><option value="">Loading clubs…</option></select>' +
@@ -158,6 +184,9 @@
     loadOpRoles(p);
     wireDisciplinary();
     wireLeagueAdmin();
+    loadRoleAccessRequests();
+    wireBroadcast();
+    loadAdminAuditLog();
     $('resSave').addEventListener('click', function () {
       var id = $('resMatch').value, h = parseInt($('resHome').value, 10), a = parseInt($('resAway').value, 10);
       if (!id || isNaN(h) || isNaN(a)) { msg('Choose a match and enter both scores.'); return; }
@@ -220,6 +249,83 @@
           });
         });
       });
+    });
+  }
+
+  // ---------- SUPER ADMIN: Match Official applications ----------
+  // Filled by the public sign-up form's "Apply to become a Match Official"
+  // checkbox (capture_role_access_request, a database trigger on new
+  // accounts) and reviewed here with review_role_access_request, which
+  // assigns the Referee role itself on approval.
+  function loadRoleAccessRequests() {
+    var el = $('roleAccessList');
+    if (!el) return;
+    db.from('role_access_requests').select('id, requested_role, contact_name, contact_email, contact_phone, application_notes, status, created_at')
+      .eq('status', 'pending').order('created_at', { ascending: true }).then(function (r) {
+        if (r.error) { el.innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+        var rows = r.data || [];
+        el.innerHTML = rows.length ? rows.map(function (q) {
+          return '<div class="post"><strong>' + esc(q.contact_name || q.contact_email) + '</strong> <span class="muted">applying for ' + esc(q.requested_role) + '</span>' +
+            '<div class="muted">' + esc(q.contact_email) + (q.contact_phone ? ' · ' + esc(q.contact_phone) : '') + '</div>' +
+            (q.application_notes ? '<div>' + esc(q.application_notes) + '</div>' : '') +
+            '<div class="btns"><button class="small" data-role-req-approve="' + esc(q.id) + '">Approve</button>' +
+            '<button class="small danger" data-role-req-reject="' + esc(q.id) + '">Reject</button></div></div>';
+        }).join('') : '<p class="muted">No pending applications.</p>';
+        document.querySelectorAll('[data-role-req-approve]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            db.rpc('review_role_access_request', { p_request_id: b.dataset.roleReqApprove, p_decision: 'approved' }).then(function (res) {
+              msg(res.error ? res.error.message : 'Application approved and the Referee role assigned.'); loadRoleAccessRequests();
+            });
+          });
+        });
+        document.querySelectorAll('[data-role-req-reject]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var note = prompt('Reason for rejecting (optional, kept on the record):') || '';
+            db.rpc('review_role_access_request', { p_request_id: b.dataset.roleReqReject, p_decision: 'rejected', p_review_notes: note || null }).then(function (res) {
+              msg(res.error ? res.error.message : 'Application rejected.'); loadRoleAccessRequests();
+            });
+          });
+        });
+      });
+  }
+
+  // ---------- SUPER ADMIN / DEVELOPER: platform broadcasts ----------
+  function wireBroadcast() {
+    loadBroadcastHistory();
+    $('bcSave').addEventListener('click', function () {
+      var title = $('bcTitle').value.trim(), body = $('bcBody').value.trim(), audience = $('bcAudience').value, url = $('bcUrl').value.trim();
+      if (!title || !body) { msg('Enter a title and a message.'); return; }
+      db.rpc('publish_platform_broadcast', { p_title: title, p_body: body, p_audience_role: audience, p_action_url: url || null }).then(function (r) {
+        if (r.error) { msg(r.error.message); return; }
+        msg('Broadcast sent to ' + (r.data.in_app_recipients || 0) + ' account(s).');
+        $('bcTitle').value = ''; $('bcBody').value = ''; $('bcUrl').value = '';
+        loadBroadcastHistory();
+      });
+    });
+  }
+  function loadBroadcastHistory() {
+    db.rpc('get_platform_broadcast_history').then(function (r) {
+      if (r.error) { $('bcHistory').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('bcHistory').innerHTML = rows.length ? rows.map(function (b) {
+        return '<div class="post"><strong>' + esc(b.title) + '</strong> <span class="muted">' + esc(b.audience_role) + ' · ' + esc(fmtDate(b.created_at)) + '</span>' +
+          '<div>' + esc(b.body) + '</div>' +
+          '<div class="muted">' + esc(b.recipient_count) + ' recipient(s), ' + esc(b.read_count) + ' read · push ' + esc(b.push_status) +
+          (b.push_delivered_count ? ' (' + esc(b.push_delivered_count) + ' delivered)' : '') + '</div></div>';
+      }).join('') : '<p class="muted">No broadcasts sent yet.</p>';
+    });
+  }
+
+  // ---------- SUPER ADMIN: audit log ----------
+  function loadAdminAuditLog() {
+    Promise.all([
+      db.rpc('admin_audit_feed', { p_days: 90, p_limit: 200 }),
+      db.rpc('admin_activity_audit_feed', { p_days: 90, p_limit: 200 })
+    ]).then(function (res) {
+      if (res[0].error) { $('adminAuditLog').innerHTML = '<p class="muted">' + esc(res[0].error.message) + '</p>'; return; }
+      var rows = (res[0].data || []).concat(res[1].error ? [] : (res[1].data || []));
+      rows.sort(function (a, b) { return new Date(b.at) - new Date(a.at); });
+      renderAuditFeed('adminAuditLog', rows);
     });
   }
 
@@ -696,12 +802,21 @@
       '<h2 class="rt">Super Admin appointment</h2><p class="muted">Appoint the single Super Admin / League Administrator, or suspend/restore that account. Each change needs a reason and is logged.</p>' +
       '<div id="roleList" class="muted">Loading accounts…</div>' +
       '<h2 class="rt">Recent role changes</h2><div id="roleLog" class="muted">Loading…</div>' +
+      '<h2 class="rt">Audit trail</h2><p class="muted">Every account-status, role, league-pause and result-change action across the system, last 90 days.</p>' +
+      '<div id="devAuditLog" class="muted">Loading…</div>' +
       '<div class="status" id="roleMsg"></div>';
 
-    loadLeagueState(); loadAccountsDev(p); loadRoleLog();
+    loadLeagueState(); loadAccountsDev(p); loadRoleLog(); loadDevAuditLog();
 
     $('pauseBtn').addEventListener('click', function () { setPause(true); });
     $('resumeBtn').addEventListener('click', function () { setPause(false); });
+  }
+
+  function loadDevAuditLog() {
+    db.rpc('developer_audit_feed', { p_days: 90, p_limit: 300 }).then(function (r) {
+      if (r.error) { $('devAuditLog').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      renderAuditFeed('devAuditLog', r.data || []);
+    });
   }
 
   function loadLeagueState() {
@@ -1396,6 +1511,7 @@
     if ($('squadReview')) loadSquadReview();
     if ($('teamSheetReview')) loadTeamSheetReview();
     if ($('matchOpsList')) loadMatchOpsAlerts();
+    if ($('roleAccessList')) loadRoleAccessRequests();
     if ($('myPosts')) loadMine();
     if ($('rfMatch') && $('rfMatch').value) loadRefMatch($('rfMatch').value);
     if ($('lvMatch') && $('lvMatch').value) loadLiveMatch($('lvMatch').value);
