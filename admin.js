@@ -166,21 +166,16 @@
       '<label for="fxAwayClub">Away club</label><select id="fxAwayClub"><option value="">Loading clubs…</option></select>' +
       input('fxDate', 'Date and time', 'datetime-local') + input('fxVenue', 'Venue') +
       '<div class="btns"><button class="primary" id="fxSave">Add fixture</button></div>' +
-      '<h2 class="rt">Enter a result</h2>' +
-      '<label for="resMatch">Match</label><select id="resMatch"><option value="">Loading matches…</option></select>' +
-      '<div class="scores"><input id="resHome" type="number" min="0" placeholder="Home"><span>–</span><input id="resAway" type="number" min="0" placeholder="Away"></div>' +
-      '<div class="btns"><button class="primary" id="resSave">Record result</button></div>' +
-      '<h2 class="rt">Live match</h2>' +
+      '<h2 class="rt">Live match (view only)</h2>' +
+      '<p class="muted">Only the assigned main referee can start a match, record its events, or submit the final score — this is enforced by the database itself, not just this screen, to keep one accountable source for every result. This panel is for watching along and for the two backup actions a Super Admin does have: setting the starting goalkeepers before kickoff, and Man of the Match once a final score is in.</p>' +
       '<label for="lvMatch">Match</label><select id="lvMatch"><option value="">Loading matches…</option></select>' +
-      '<label for="lvGkHome">Home goalkeeper (kickoff)</label><select id="lvGkHome"><option value="">Choose a match first</option></select>' +
-      '<label for="lvGkAway">Away goalkeeper (kickoff)</label><select id="lvGkAway"><option value="">Choose a match first</option></select>' +
-      '<div class="btns"><button class="secondary" id="lvStart">Start match</button><button class="primary" id="lvEnd">End match</button></div>' +
-      '<div id="lvPanel" class="hidden">' +
-        '<label for="lvTeam">Team</label><select id="lvTeam"></select>' +
-        input('lvPlayer', 'Player') + input('lvAssist', 'Assist (optional)') + input('lvOff', 'Player off (substitutions only)') +
-        '<label for="lvType">Event</label><select id="lvType"><option value="goal">Goal</option><option value="yellow_card">Yellow card</option><option value="red_card">Red card</option><option value="substitution">Substitution</option></select>' +
-        input('lvMinute', 'Minute', 'number', 'min="0" max="130"') +
-        '<div class="btns"><button class="primary" id="lvAdd">Record event</button></div>' +
+      '<div id="lvStatus" class="muted"></div>' +
+      '<div id="lvEvents" class="muted">Choose a match.</div>' +
+      '<div id="lvGkBox" class="hidden">' +
+        '<h3 class="sub">Set starting goalkeepers</h3>' +
+        '<label for="lvGkHome">Home goalkeeper</label><select id="lvGkHome"><option value="">Choose a match first</option></select>' +
+        '<label for="lvGkAway">Away goalkeeper</label><select id="lvGkAway"><option value="">Choose a match first</option></select>' +
+        '<div class="btns"><button class="secondary" id="lvGkSave">Save goalkeepers</button></div>' +
       '</div>' +
       '<div id="lvMotmBox" class="hidden">' +
         '<h2 class="rt">Man of the Match</h2>' +
@@ -191,7 +186,6 @@
       '<label for="asMatch">Match</label><select id="asMatch"><option value="">Loading…</option></select>' +
       '<label for="asRef">Referee</label><select id="asRef"><option value="">Loading referees…</option></select>' +
       '<div class="btns"><button class="primary" id="asSave">Assign</button></div>' +
-      '<h2 class="rt">Final scores awaiting approval</h2><div id="pendingResults" class="muted">Loading…</div>' +
       '<h2 class="rt">Team sheets awaiting approval</h2><div id="teamSheetReview" class="muted">Loading…</div>' +
       '<h2 class="rt">Match operations alerts</h2><p class="muted">Deadline reminders and compliance alerts sent automatically to referees, team officials, commissioners and data operators (generated every 15 minutes). Unread alerts are listed below; Resend creates a fresh copy for the recipient.</p>' +
       '<div id="matchOpsList" class="muted">Loading…</div>' +
@@ -243,11 +237,10 @@
         }]);
       }).then(function (r) {
         if (r.error) { msg(r.error.message); return; }
-        msg('Fixture added.'); $('fxVenue').value = ''; loadMatchesForResult(); loadAssignOptions(); loadLiveOptions();
+        msg('Fixture added.'); $('fxVenue').value = ''; loadAssignOptions(); loadLiveOptions();
       });
     });
 
-    loadMatchesForResult();
     loadTeamSheetReview();
     loadMatchOpsAlerts();
     loadOpRoles(p);
@@ -257,14 +250,6 @@
     loadRoleAccessRequests();
     wireBroadcast();
     loadAdminAuditLog();
-    $('resSave').addEventListener('click', function () {
-      var id = $('resMatch').value, h = parseInt($('resHome').value, 10), a = parseInt($('resAway').value, 10);
-      if (!id || isNaN(h) || isNaN(a)) { msg('Choose a match and enter both scores.'); return; }
-      db.rpc('record_match_result', { p_match_id: Number(id), p_home: h, p_away: a }).then(function (r) {
-        if (r.error) { msg(r.error.message); return; }
-        msg('Result recorded and the table updated.'); $('resHome').value = ''; $('resAway').value = ''; loadMatchesForResult();
-      });
-    });
 
     loadReview();
     loadSquadReview();
@@ -273,7 +258,6 @@
     wireBulkImport();
     wireLive();
     loadAssignOptions();
-    loadPendingResults();
     $('asSave').addEventListener('click', function () {
       var m = $('asMatch').value, r = $('asRef').value;
       if (!m || !r) { msg('Choose a match and a referee.'); return; }
@@ -529,69 +513,20 @@
     });
   }
 
-  function loadPendingResults() {
-    db.from('match_results').select('id, home_team, away_team, home_goals, away_goals, recorded_by').eq('status', 'PENDING').order('id', { ascending: true })
-      .then(function (r) {
-        var rows = r.data || [];
-        $('pendingResults').innerHTML = rows.length ? rows.map(function (x) {
-          return '<div class="post"><strong>' + esc(x.home_team) + ' ' + x.home_goals + ' – ' + x.away_goals + ' ' + esc(x.away_team) + '</strong>' +
-            '<div class="btns"><button class="primary" data-approve="' + x.id + '">Approve</button><button class="secondary" data-reject="' + x.id + '">Reject</button></div></div>';
-        }).join('') : 'No final scores waiting.';
-        document.querySelectorAll('[data-approve]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            db.rpc('approve_match_result', { p_result_id: Number(b.dataset.approve) }).then(function (res) {
-              msg(res.error ? res.error.message : 'Approved. The table is updated.'); loadPendingResults(); loadMatchesForResult(); });
-          });
-        });
-        document.querySelectorAll('[data-reject]').forEach(function (b) {
-          b.addEventListener('click', function () {
-            if (!confirm('Reject this score? The referee will need to send it again.')) return;
-            db.from('match_results').delete().eq('id', Number(b.dataset.reject)).then(function (res) {
-              msg(res.error ? res.error.message : 'Rejected.'); loadPendingResults(); });
-          });
-        });
-      });
-  }
-
-  // Live match: start, record events, end (end saves the score to the table)
+  // Live match: a Super Admin can only watch here and run the two backup
+  // actions the database actually grants it (goalkeepers before kickoff,
+  // Man of the Match once there is a final score). Starting a match,
+  // recording its events and submitting the final score are enforced,
+  // by RLS and triggers at the database level, as the assigned main
+  // referee's job alone — see SECURITY.md for why this screen is read-only.
   var liveMatch = null;
   function wireLive() {
     loadLiveOptions();
     $('lvMatch').addEventListener('change', function () { liveMatch = null; loadLiveMatch(this.value); });
-    $('lvStart').addEventListener('click', function () {
+    $('lvGkSave').addEventListener('click', function () {
       var id = $('lvMatch').value; if (!id) { msg('Choose a match.'); return; }
-      db.rpc('set_match_goalkeepers', { p_match_id: Number(id), p_home_gk: $('lvGkHome').value, p_away_gk: $('lvGkAway').value }).then(function () {
-        return db.from('matches').update({ match_status: 'LIVE' }).eq('id', id);
-      }).then(function (r) {
-        msg(r.error ? r.error.message : 'Match is live.'); loadLiveMatch(id); loadLiveOptions();
-      });
-    });
-    $('lvEnd').addEventListener('click', function () {
-      var id = $('lvMatch').value; if (!id || !liveMatch) { msg('Choose a live match first.'); return; }
-      var hg = svGoalsFor(liveMatch.home_team), ag = svGoalsFor(liveMatch.away_team);
-      if (!confirm('End the match at ' + liveMatch.home_team + ' ' + hg + ' – ' + ag + ' ' + liveMatch.away_team + '? This saves the result to the table.')) return;
-      db.rpc('record_match_result', { p_match_id: Number(id), p_home: hg, p_away: ag }).then(function (r) {
-        if (r.error) { msg(r.error.message); return; }
-        return db.from('matches').update({ match_status: 'FINISHED' }).eq('id', id).then(function () {
-          msg('Match finished and the table updated.'); liveMatch = null; loadLiveOptions(); loadLiveMatch('');
-        });
-      });
-    });
-    $('lvAdd').addEventListener('click', function () {
-      if (!liveMatch) { msg('Choose a live match.'); return; }
-      var type = $('lvType').value, player = $('lvPlayer').value.trim(), minute = parseInt($('lvMinute').value, 10);
-      if (!player || isNaN(minute)) { msg('Enter the player and the minute.'); return; }
-      if (type === 'substitution' && !$('lvOff').value.trim()) { msg('Enter the player coming off.'); return; }
-      db.auth.getUser().then(function (u) {
-        return db.from('match_events').insert([{
-          match_id: String($('lvMatch').value), event_type: type, team_name: $('lvTeam').value, player_name: player,
-          assist_player_name: $('lvAssist').value.trim() || null, player_off_name: $('lvOff').value.trim() || null,
-          minute: minute, recorded_by: u.data.user.id, recorded_at: new Date().toISOString(), published_at: new Date().toISOString()
-        }]);
-      }).then(function (r) {
-        if (r.error) { msg(r.error.message); return; }
-        msg('Recorded.'); ['lvPlayer','lvAssist','lvOff','lvMinute'].forEach(function (x) { $(x).value = ''; });
-        loadLiveMatch($('lvMatch').value);
+      db.rpc('set_match_goalkeepers', { p_match_id: Number(id), p_home_gk: $('lvGkHome').value, p_away_gk: $('lvGkAway').value }).then(function (r) {
+        msg(r.error ? r.error.message : 'Goalkeepers saved.');
       });
     });
     $('lvMotmSave').addEventListener('click', function () {
@@ -602,12 +537,6 @@
       });
     });
   }
-  var liveEvents = [];
-  // Named differently from the Referee section's goalsFor below: two function
-  // declarations with the same name in this scope would silently collide
-  // (the later one wins), which previously made "End match" here compute its
-  // score from the Referee tools' events instead of this Live match's own.
-  function svGoalsFor(team) { return liveEvents.filter(function (e) { return e.event_type === 'goal' && e.team_name === team; }).length; }
   function loadLiveOptions() {
     db.from('matches').select('id, home_team, away_team, match_status, match_date').order('match_date', { ascending: false }).limit(60)
       .then(function (r) {
@@ -621,31 +550,27 @@
       });
   }
   function loadLiveMatch(id) {
-    if (!id) { $('lvPanel').classList.add('hidden'); return; }
-    db.from('matches').select('id, home_team, away_team, match_status, motm_player_id').eq('id', id).maybeSingle().then(function (r) {
+    if (!id) { $('lvStatus').textContent = ''; $('lvEvents').innerHTML = 'Choose a match.'; $('lvGkBox').classList.add('hidden'); $('lvMotmBox').classList.add('hidden'); return; }
+    db.from('matches').select('id, home_team, away_team, match_status, home_score, away_score, motm_player_id').eq('id', id).maybeSingle().then(function (r) {
       liveMatch = r.data;
       if (!liveMatch) return;
-      $('lvTeam').innerHTML = '<option>' + esc(liveMatch.home_team) + '</option><option>' + esc(liveMatch.away_team) + '</option>';
-      $('lvPanel').classList.toggle('hidden', liveMatch.match_status !== 'LIVE');
       var finished = liveMatch.match_status === 'FT' || liveMatch.match_status === 'FINISHED';
+      $('lvStatus').textContent = liveMatch.home_team + ' v ' + liveMatch.away_team + ' — ' + liveMatch.match_status +
+        (liveMatch.home_score != null ? ' (' + liveMatch.home_score + ' – ' + liveMatch.away_score + ')' : '');
+      $('lvGkBox').classList.toggle('hidden', liveMatch.match_status === 'LIVE' || finished);
+      if (!finished && liveMatch.match_status !== 'LIVE') { loadGkOptions(liveMatch.home_team, 'lvGkHome'); loadGkOptions(liveMatch.away_team, 'lvGkAway'); }
       $('lvMotmBox').classList.toggle('hidden', !finished);
       if (finished) loadMotmBox('lvMotm', id, liveMatch.home_team, liveMatch.away_team, liveMatch.motm_player_id);
-      if (liveMatch.match_status !== 'LIVE' && !finished) {
-        loadGkOptions(liveMatch.home_team, 'lvGkHome'); loadGkOptions(liveMatch.away_team, 'lvGkAway');
-      }
-      db.from('match_events').select('event_type, team_name, player_name, minute').eq('match_id', String(id)).order('minute', { ascending: true })
-        .then(function (e) { liveEvents = e.data || []; });
+      db.from('match_events').select('event_type, team_name, player_name, player_off_name, minute').eq('match_id', String(id)).order('minute', { ascending: true })
+        .then(function (e) {
+          var rows = e.data || [];
+          $('lvEvents').innerHTML = rows.length ? rows.map(function (ev) {
+            var label = ev.event_type === 'substitution' ? ev.player_name + ' on, ' + (ev.player_off_name || '') + ' off' : ev.player_name;
+            return '<div class="ev"><span class="min">' + esc(ev.minute) + "'</span><span class=\"etxt\">" + esc(String(ev.event_type).replace('_', ' ')) + ': ' + esc(label) +
+              '<small>' + esc(ev.team_name || '') + '</small></span></div>';
+          }).join('') : 'No events recorded yet.';
+        });
     });
-  }
-
-  function loadMatchesForResult() {
-    db.from('matches').select('id, match_date, home_team, away_team, home_score').order('match_date', { ascending: false }).limit(60)
-      .then(function (r) {
-        var rows = r.data || [];
-        $('resMatch').innerHTML = '<option value="">Choose a match…</option>' + rows.map(function (m) {
-          return '<option value="' + esc(m.id) + '">' + esc(m.home_team) + ' v ' + esc(m.away_team) + (m.home_score != null ? ' (' + m.home_score + ' – ' + m.away_score + ')' : '') + '</option>';
-        }).join('');
-      });
   }
 
   function loadReview() {
@@ -1037,7 +962,7 @@
       db.from('matches').select('id, home_team, away_team').eq('id', id).maybeSingle().then(function (r) {
         var m = r.data; var hg = goalsFor(m.home_team), ag = goalsFor(m.away_team);
         if (!confirm('Submit the final score: ' + m.home_team + ' ' + hg + ' – ' + ag + ' ' + m.away_team + '? This publishes it immediately as the official result.')) return;
-        db.rpc('referee_submit_match_result', { p_match_id: Number(id), p_home_goals: hg, p_away_goals: ag }).then(function (res) {
+        db.rpc('referee_submit_final', { p_match_id: Number(id), p_home: hg, p_away: ag }).then(function (res) {
           if (res.error) { msg(res.error.message); return; }
           msg('Final score published. The table and stats have updated.'); loadRefMatch(id);
         });
@@ -1375,7 +1300,7 @@
         b.addEventListener('click', function () {
           if (!confirm('Make this the current season? This recalculates every competition\'s live table and scorers for it.')) return;
           db.rpc('set_current_season', { p_season_id: Number(b.dataset.makeCurrent) }).then(function (res) {
-            msg(res.error ? res.error.message : 'Current season updated.'); loadSeasons(); loadMatchesForResult();
+            msg(res.error ? res.error.message : 'Current season updated.'); loadSeasons();
           });
         });
       });
@@ -1715,7 +1640,6 @@
   // LIVE ADMIN: lists update when a result, news post, event or assignment changes
   var adminTimer = null;
   function refreshAdmin() {
-    if ($('pendingResults')) loadPendingResults();
     if ($('reviewList')) loadReview();
     if ($('squadReview')) loadSquadReview();
     if ($('teamSheetReview')) loadTeamSheetReview();

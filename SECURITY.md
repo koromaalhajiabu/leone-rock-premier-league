@@ -295,6 +295,64 @@ system. At the time of writing:
   ties were saved, which is worse than not building it. Wiring this
   properly needs a listing RPC (or an RLS exception for Super Admin reads)
   added at the database level first.
+- **A full sweep of every database function against every frontend call site
+  found the most serious defect of this whole review: recording a match
+  result had never actually worked.** `admin.js` called three RPC names —
+  `record_match_result` (the Super Admin's "Enter a result" form and the
+  "Live match" panel's "End match" button), `referee_submit_match_result`
+  (the Referee's "End and submit score" button) and `approve_match_result`
+  (the Super Admin's "Final scores awaiting approval" review queue) — and
+  **none of the three exists in the database.** Every earlier round of
+  Playwright testing in this project passed anyway, because the stub
+  Supabase client used for those tests returns a generic success for any
+  RPC name that isn't explicitly canned, so a call to a function that does
+  not exist looks identical, in that harness, to one that succeeds. Only
+  checking each call against the real database's function list (done for
+  the first time in this pass) surfaced it. In production this would have
+  made every one of those three buttons fail outright with a
+  "function not found" error from Supabase.
+  - For the Referee, this was a pure naming bug with a real, working
+    function sitting right next to it: `referee_submit_final(p_match_id,
+    p_home, p_away)` does exactly what "End and submit score" needs, and is
+    correctly guarded to the match's active assigned main referee. Fixed by
+    calling that function (with its real parameter names) instead.
+  - For the Super Admin, there was no bug to fix — by design, the database
+    does not let a Super Admin set a match's score or Full Time status at
+    all. `guard_referee_scores` (trigger on `matches`) raises "A final
+    score and Full Time status can only be set by the assigned main
+    referee submission workflow" for any write to `home_score`/
+    `away_score`/FT status outside of `apply_match_scores`, which itself is
+    only ever invoked from inside the referee-only `referee_submit_final`/
+    `change_match_result`/`reverse_match_result`. `guard_super_admin_match_clock`
+    separately blocks a Super Admin from setting `match_status` to
+    `LIVE`/`HT` or touching `match_minute` at all ("Only the referee
+    starts, pauses and resumes a match."), and there is no `INSERT` policy
+    on `match_events` for `SUPER_ADMIN` either, so the "Record event" form
+    in that same panel could never have inserted a row. `approve_match_result`
+    and the "Final scores awaiting approval" queue were reading for a
+    `match_results.status = 'PENDING'` row that nothing can ever produce:
+    `referee_submit_final` writes a result straight to `'CONFIRMED'`, with
+    no pending stage (the `trg_alert_result_pending`/`trg_alert_result_returned`
+    triggers still reference a PENDING/REJECTED flow, suggesting one
+    existed at an earlier point in this project's history and was replaced
+    by the instant-confirm referee workflow without the admin screen
+    catching up). None of this is a gap that a new frontend wire-up can
+    close — it is the system correctly enforcing one accountable source
+    for every result. The "Enter a result" form, the "Final scores
+    awaiting approval" queue, and the "Start match" / "Record event" /
+    "End match" controls were removed from the Super Admin screen and
+    replaced with a read-only live-match viewer (status, score, event
+    list) plus the two backup actions the database does grant a Super
+    Admin: setting the starting goalkeepers before kickoff
+    (`set_match_goalkeepers`, which explicitly allows `SUPER_ADMIN`) and
+    Man of the Match once a final score exists.
+  - This is logged here as a reminder for any future backend change: a
+    Playwright test against the stub harness proves the frontend code
+    runs without throwing, not that the RPC it calls exists or is
+    reachable by the role calling it. From here on, a new or changed RPC
+    call should also be checked against the real function list (and its
+    own guard conditions) before being considered wired, the way this
+    sweep did, not just exercised against the stub.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
