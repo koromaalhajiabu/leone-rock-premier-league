@@ -365,6 +365,63 @@ system. At the time of writing:
   access beyond what `export_data` itself already reads). Every export
   call is itself logged by `export_data` to `export_audit`, same as
   before.
+- **CLUB_ADMIN has been re-enabled and built out, by explicit product
+  decision.** The database had a `CHECK` constraint
+  (`user_profiles_no_club_admin_role`) that outright forbade any account
+  from ever holding the `CLUB_ADMIN` role — a deliberate guard, not an
+  oversight: the surrounding infrastructure (an RLS policy letting a club
+  admin update their own `league_clubs` row, `raise_match_dispute`,
+  `respond_to_player_report`, `submit_player_transfer_request`,
+  `confirm_player_transfer_request`, `club_player_reports`,
+  `decide_match_dispute`, `apply_approved_transfer`) was fully built and
+  waiting behind it. The product owner explicitly asked for the guard to be
+  removed and the feature completed. This also surfaced, and closed, two
+  real gaps the guard had been masking:
+  - **No one could ever list `match_disputes` or `player_transfer_requests`
+    rows.** `decide_match_dispute` and `confirm_player_transfer_request`
+    (the decision-side functions) already existed and worked, but nothing
+    could list the rows to decide on — the only RLS SELECT policy on
+    `match_disputes` checks `app_role() = 'LEAGUE_ADMIN'`, which `app_role()`
+    can never return (it always remaps `LEAGUE_ADMIN` to `SUPER_ADMIN`), and
+    `player_transfer_requests` denies all direct API access by design (its
+    functions bypass RLS as `SECURITY DEFINER`, same pattern used
+    throughout this app). Added `admin_match_disputes()` /
+    `my_match_disputes()` and `admin_transfer_requests()` /
+    `list_my_transfer_requests()` so the Super Admin and the raising/
+    involved Club Admin can actually see what they're deciding on.
+  - **`player_reports` had no way for anything to create a row in the first
+    place.** `respond_to_player_report`/`club_player_reports` existed only
+    for the club's side of a conversation that nothing could start. Added
+    `admin_file_player_report` (Super Admin logs a report),`
+    admin_share_player_report` (moves it to `SHARED_WITH_CLUB`, which the
+    existing `stamp_player_report_times` trigger stamps and
+    `trg_alert_report_shared` emails the club about), and
+    `admin_close_player_report` (closes it with an outcome once the club
+    has responded).
+  - `set_user_role` now allows `CLUB_ADMIN` as an assignable role, and
+    `set_team_official_club` was widened to also assign a club to a
+    `CLUB_ADMIN` account (it already did this for `TEAM_OFFICIAL`).
+  - The Super Admin screen gained three review panels — Match disputes,
+    Player reports, Player transfer requests — and a new "Club Admin" role
+    option with the same club-assignment control `TEAM_OFFICIAL` already
+    had. A new Club Admin screen lets that role edit its own club's public
+    profile, raise and track a match dispute, respond to reports shared
+    about its club, and submit/confirm player transfers with the other
+    club involved.
+  - The transfer flow (`submit_player_transfer_request` →
+    `confirm_player_transfer_request` by each club in turn →
+    `confirm_player_transfer_request` by the Super Admin → the
+    `apply_approved_transfer` trigger moves the player and completes the
+    request automatically) was already fully designed; `
+    complete_player_transfer_request` deliberately always raises an
+    exception by design ("Transfers complete automatically once the Super
+    Admin approves them") and was correctly left unused.
+  - `league_admin_assignments`/the `LEAGUE_ADMIN` system role remain
+    permanently dead by design (see the League administration note
+    elsewhere in this file and in `admin.js`) — this work did not touch
+    that; the `match_disputes` SELECT policy referencing it is dead code of
+    the same kind and was worked around with a `SECURITY DEFINER` function
+    rather than relied upon.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to

@@ -132,6 +132,7 @@
       if (role === 'MEDIA_OFFICER') return mediaOfficer(p);
       if (role === 'REFEREE') return referee(p);
       if (role === 'TEAM_OFFICIAL') return teamOfficial(p);
+      if (role === 'CLUB_ADMIN') return clubAdmin(p);
       if (role === 'DISCIPLINARY_OFFICER') return disciplinaryOfficer(p);
       if (role === 'DEVELOPER') return developerHub(p);
       box().innerHTML = '';
@@ -143,8 +144,8 @@
   var devTab = 'account';
   function developerHub(p) {
     var tabs = devTabsBox();
-    tabs.innerHTML = ['account','superadmin','referee','media','teamofficial','disciplinary'].map(function (key) {
-      var label = { account: 'Account & roles', superadmin: 'Super Admin tools', referee: 'Referee tools', media: 'Media Officer tools', teamofficial: 'Team Official tools', disciplinary: 'Disciplinary tools' }[key];
+    tabs.innerHTML = ['account','superadmin','referee','media','teamofficial','clubadmin','disciplinary'].map(function (key) {
+      var label = { account: 'Account & roles', superadmin: 'Super Admin tools', referee: 'Referee tools', media: 'Media Officer tools', teamofficial: 'Team Official tools', clubadmin: 'Club Admin tools', disciplinary: 'Disciplinary tools' }[key];
       return '<button class="' + (devTab === key ? 'primary' : 'secondary') + '" data-devtab="' + key + '">' + label + '</button>';
     }).join('');
     tabs.querySelectorAll('[data-devtab]').forEach(function (b) {
@@ -154,6 +155,7 @@
     if (devTab === 'referee') return referee(p);
     if (devTab === 'media') return mediaOfficer(p);
     if (devTab === 'teamofficial') return teamOfficial(p);
+    if (devTab === 'clubadmin') return clubAdmin(p);
     if (devTab === 'disciplinary') return disciplinaryOfficer(p);
     return developer(p);
   }
@@ -193,6 +195,17 @@
       competitionsBoxHtml() +
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
+      '<h2 class="rt">Match disputes</h2><p class="muted">Disputes a Club Admin has raised about a match result. Deciding one notifies the club.</p>' +
+      '<div id="disputeList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Player reports</h2><p class="muted">File a report about a player for the record, share it with their club for a response, and close it once settled.</p>' +
+      '<label for="prClub">Club</label><select id="prClub"><option value="">Loading clubs…</option></select>' +
+      input('prPlayer', 'Player name') +
+      '<label for="prCategory">Category</label><select id="prCategory"><option value="SALARY">Salary</option><option value="MEDICAL">Medical</option><option value="DISPUTE">Dispute</option><option value="OTHER">Other</option></select>' +
+      '<label for="prDescription">Description</label><textarea id="prDescription" rows="3"></textarea>' +
+      '<div class="btns"><button class="primary" id="prFile">File report</button></div>' +
+      '<div id="prList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Player transfer requests</h2><p class="muted">Both clubs confirm a transfer before it reaches you; approving one here moves the player immediately.</p>' +
+      '<div id="trList" class="muted">Loading…</div>' +
       disciplinaryBoxHtml() +
       '<h2 class="rt">Match official applications</h2><p class="muted">Fans can apply to become a Match Official from the public sign-up form. Approving one assigns the Referee role immediately.</p>' +
       '<div id="roleAccessList" class="muted">Loading…</div>' +
@@ -251,6 +264,9 @@
     loadTeamSheetReview();
     loadMatchOpsAlerts();
     loadOpRoles(p);
+    wireMatchDisputesAdmin();
+    wirePlayerReportsAdmin();
+    loadTransferRequestsAdmin();
     wireDisciplinary();
     wireLeagueAdmin();
     wireCompetitions();
@@ -455,6 +471,7 @@
     ['MATCH_COMMISSIONER', 'Match Commissioner'],
     ['MEDIA_OFFICER', 'Media Officer'],
     ['TEAM_OFFICIAL', 'Team Official'],
+    ['CLUB_ADMIN', 'Club Admin'],
     ['MATCH_DATA_OPERATOR', 'Match Data Operator'],
     ['DISCIPLINARY_OFFICER', 'Disciplinary Officer']
   ];
@@ -472,21 +489,21 @@
       $('opRoleList').innerHTML = rows.length ? rows.map(function (u) {
         var role = String(u.system_role).toUpperCase();
         var isCommissioner = role === 'REFEREE' && String(u.official_title || '').toLowerCase() === 'match commissioner';
-        var isTeamOfficial = role === 'TEAM_OFFICIAL';
+        var hasClub = role === 'TEAM_OFFICIAL' || role === 'CLUB_ADMIN';
         var active = String(u.status).toLowerCase() === 'active';
         var opts = OP_ROLE_OPTIONS.map(function (o) {
           var sel = o[0] === 'MATCH_COMMISSIONER' ? isCommissioner : (o[0] === role && !isCommissioner);
           return '<option value="' + o[0] + '"' + (sel ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
         }).join('');
-        var clubOpts = isTeamOfficial ? '<option value="">Unassigned</option>' + clubs.map(function (c) {
+        var clubOpts = hasClub ? '<option value="">Unassigned</option>' + clubs.map(function (c) {
           return '<option value="' + esc(c.id) + '"' + (u.club_id === c.id ? ' selected' : '') + '>' + esc(c.club_name) + '</option>'; }).join('') : '';
         return '<div class="post"><strong>' + esc(u.full_name || u.email) + '</strong>' +
           '<div class="muted">' + esc(u.email) + ' · ' + esc(role === 'NONE' ? 'No role yet' : (u.official_title || role)) + ' · ' + esc(u.status) +
-          (isTeamOfficial ? ' · Club: ' + esc(clubName[u.club_id] || 'Unassigned') : '') + '</div>' +
+          (hasClub ? ' · Club: ' + esc(clubName[u.club_id] || 'Unassigned') : '') + '</div>' +
           '<select data-oprole-for="' + esc(u.id) + '">' + opts + '</select>' +
           '<div class="btns"><button class="small" data-oprole-apply="' + esc(u.id) + '">Apply role</button>' +
           '<button class="small ' + (active ? 'danger' : '') + '" data-opstatus="' + esc(u.id) + '" data-opnext="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Restore') + '</button></div>' +
-          (isTeamOfficial ? '<label>Club</label><select data-opclub-for="' + esc(u.id) + '">' + clubOpts + '</select>' +
+          (hasClub ? '<label>Club</label><select data-opclub-for="' + esc(u.id) + '">' + clubOpts + '</select>' +
             '<div class="btns"><button class="small" data-opclub-apply="' + esc(u.id) + '">Set club</button></div>' : '') +
           '</div>';
       }).join('') : 'No accounts to manage yet.';
@@ -516,6 +533,116 @@
           var id = b.dataset.opclubApply, club = document.querySelector('[data-opclub-for="' + id + '"]').value;
           db.rpc('set_team_official_club', { p_user: id, p_club: club || null }).then(function (res) {
             msg(res.error ? res.error.message : 'Club assignment saved.'); loadOpRoles(p);
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: match disputes raised by a Club Admin ----------
+  function wireMatchDisputesAdmin() {
+    loadMatchDisputesAdmin();
+  }
+  function loadMatchDisputesAdmin() {
+    db.rpc('admin_match_disputes').then(function (r) {
+      if (r.error) { $('disputeList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('disputeList').innerHTML = rows.length ? rows.map(function (d) {
+        return '<div class="post"><strong>' + esc(d.subject) + '</strong> <span class="muted">' + esc(d.club_name || '') + ' · ' + esc(d.home_team) + ' v ' + esc(d.away_team) + ' · ' + esc(fmtDate(d.raised_at)) + '</span>' +
+          '<div>' + esc(d.description) + '</div>' +
+          '<div class="muted">Raised by ' + esc(d.raised_by_name || 'Unknown') + ' · Status: ' + esc(d.status) + '</div>' +
+          (d.status === 'OPEN'
+            ? '<div class="btns"><button class="small" data-dispute-decide="' + esc(d.id) + '" data-decision="UPHELD">Uphold</button>' +
+              '<button class="small secondary" data-dispute-decide="' + esc(d.id) + '" data-decision="DISMISSED">Dismiss</button></div>'
+            : (d.decision_note ? '<div class="muted">Decision: ' + esc(d.decision_note) + '</div>' : '')) +
+          '</div>';
+      }).join('') : '<p class="muted">No disputes raised.</p>';
+      document.querySelectorAll('[data-dispute-decide]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var note = prompt('Decision note (at least 10 characters, kept on record):');
+          if (note == null) return;
+          if (note.trim().length < 10) { msg('Give a decision note of at least 10 characters.'); return; }
+          db.rpc('decide_match_dispute', { p_id: Number(b.dataset.disputeDecide), p_decision: b.dataset.decision, p_note: note.trim() }).then(function (res) {
+            msg(res.error ? res.error.message : 'Dispute decided.'); loadMatchDisputesAdmin();
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: player reports ----------
+  function wirePlayerReportsAdmin() {
+    db.from('league_clubs').select('id, club_name').eq('is_active', true).order('club_name').then(function (r) {
+      $('prClub').innerHTML = '<option value="">Choose a club…</option>' + (r.data || []).map(function (c) {
+        return '<option value="' + esc(c.id) + '">' + esc(c.club_name) + '</option>'; }).join('');
+    });
+    $('prFile').addEventListener('click', function () {
+      var club = $('prClub').value, player = $('prPlayer').value.trim(), desc = $('prDescription').value.trim();
+      if (!club || !player) { msg('Choose a club and enter the player\'s name.'); return; }
+      if (desc.length < 10) { msg('Give a description of at least 10 characters.'); return; }
+      db.rpc('admin_file_player_report', { p_player_name: player, p_club_id: club, p_category: $('prCategory').value, p_description: desc }).then(function (res) {
+        if (res.error) { msg(res.error.message); return; }
+        msg('Report filed.'); $('prPlayer').value = ''; $('prDescription').value = '';
+        loadPlayerReportsAdmin();
+      });
+    });
+    loadPlayerReportsAdmin();
+  }
+  function loadPlayerReportsAdmin() {
+    db.rpc('admin_player_reports').then(function (r) {
+      if (r.error) { $('prList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('prList').innerHTML = rows.length ? rows.map(function (rep) {
+        return '<div class="post"><strong>' + esc(rep.player_name) + '</strong> <span class="muted">' + esc(rep.category) + ' · ' + esc(fmtDate(rep.created_at)) + '</span>' +
+          '<div>' + esc(rep.description) + '</div>' +
+          '<div class="muted">Status: ' + esc(rep.status) + '</div>' +
+          (rep.club_response ? '<div class="muted">Club response: ' + esc(rep.club_response) + '</div>' : '') +
+          (rep.status === 'OPEN' ? '<div class="btns"><button class="small" data-report-share="' + esc(rep.id) + '">Share with club</button></div>' : '') +
+          (rep.status === 'SHARED_WITH_CLUB' || rep.status === 'CLUB_RESPONDED'
+            ? '<label>Outcome</label><select data-report-outcome="' + esc(rep.id) + '"><option value="RESOLVED">Resolved</option><option value="PARTLY_RESOLVED">Partly resolved</option><option value="NO_ACTION">No action</option></select>' +
+              '<div class="btns"><button class="small secondary" data-report-close="' + esc(rep.id) + '">Close</button></div>'
+            : (rep.outcome ? '<div class="muted">Outcome: ' + esc(rep.outcome) + '</div>' : '')) +
+          '</div>';
+      }).join('') : '<p class="muted">No player reports filed.</p>';
+      document.querySelectorAll('[data-report-share]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          db.rpc('admin_share_player_report', { p_report_id: b.dataset.reportShare }).then(function (res) {
+            msg(res.error ? res.error.message : 'Shared with the club.'); loadPlayerReportsAdmin();
+          });
+        });
+      });
+      document.querySelectorAll('[data-report-close]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var outcome = document.querySelector('[data-report-outcome="' + b.dataset.reportClose + '"]').value;
+          db.rpc('admin_close_player_report', { p_report_id: b.dataset.reportClose, p_outcome: outcome }).then(function (res) {
+            msg(res.error ? res.error.message : 'Report closed.'); loadPlayerReportsAdmin();
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: player transfer requests ----------
+  function loadTransferRequestsAdmin() {
+    db.rpc('admin_transfer_requests').then(function (r) {
+      if (r.error) { $('trList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('trList').innerHTML = rows.length ? rows.map(function (t) {
+        return '<div class="post"><strong>' + esc(t.player_name) + '</strong> <span class="muted">' + esc(t.request_type) + ' · ' + esc(t.from_club || '?') + ' &rarr; ' + esc(t.to_club || '?') + '</span>' +
+          '<div class="muted">Effective ' + esc(t.effective_date) + (t.loan_end_date ? ' until ' + esc(t.loan_end_date) : '') + ' · Status: ' + esc(t.status) + '</div>' +
+          (t.reason ? '<div class="muted">Reason: ' + esc(t.reason) + '</div>' : '') +
+          (t.review_notes ? '<div class="muted">' + esc(t.review_notes).replace(/\n/g, '<br>') + '</div>' : '') +
+          (t.status === 'PENDING_SUPER_ADMIN'
+            ? '<div class="btns"><button class="small" data-transfer-decide="' + esc(t.id) + '" data-confirm="true">Approve</button>' +
+              '<button class="small secondary" data-transfer-decide="' + esc(t.id) + '" data-confirm="false">Reject</button></div>'
+            : '') +
+          '</div>';
+      }).join('') : '<p class="muted">No transfer requests on file.</p>';
+      document.querySelectorAll('[data-transfer-decide]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var note = prompt('Note for the record (optional):') || null;
+          db.rpc('confirm_player_transfer_request', { p_request_id: b.dataset.transferDecide, p_confirm: b.dataset.confirm === 'true', p_note: note }).then(function (res) {
+            msg(res.error ? res.error.message : 'Decision recorded.'); loadTransferRequestsAdmin();
           });
         });
       });
@@ -1284,6 +1411,171 @@
       if (r.error) { msg(r.error.message); return; }
       msg('Team sheet submitted' + (r.data && r.data.reference_code ? ' (reference ' + r.data.reference_code + ')' : '') + '. The Super Admin will review it.');
       loadTsSquad(clubId, matchId);
+    });
+  }
+
+  // ---------- CLUB ADMIN ----------
+  // A club's own representative: edits the club's public profile, raises a
+  // dispute about one of its matches, responds to player reports shared with
+  // it, and submits or confirms player transfers. Every action here is
+  // double-checked by the database itself against this account's club_id —
+  // see SECURITY.md for the "CLUB_ADMIN re-enabled" entry.
+  function clubAdmin(p) {
+    box().innerHTML =
+      '<h2 class="rt">Our club profile</h2>' +
+      (p.club_id ? '' : '<p class="muted">Your account is not yet assigned to a club. Ask the Super Admin to assign one.</p>') +
+      input('caStadium', 'Stadium') + input('caCity', 'City') + input('caFounded', 'Founded year', 'number', 'min="1800" max="2100"') +
+      '<label for="caAbout">About</label><textarea id="caAbout" rows="3"></textarea>' +
+      '<div class="btns"><button class="primary" id="caProfileSave">Save club profile</button></div>' +
+      '<h2 class="rt">Raise a match dispute</h2>' +
+      '<label for="caMatch">Match</label><select id="caMatch"><option value="">Loading…</option></select>' +
+      input('caSubject', 'Subject') +
+      '<label for="caDesc">Description (at least 20 characters)</label><textarea id="caDesc" rows="3"></textarea>' +
+      '<div class="btns"><button class="primary" id="caDisputeSave">Raise dispute</button></div>' +
+      '<div id="caDisputes" class="muted">Loading…</div>' +
+      '<h2 class="rt">Player reports about our club</h2><div id="caReports" class="muted">Loading…</div>' +
+      '<h2 class="rt">Request a player transfer</h2>' +
+      '<label for="caReqType">Type</label><select id="caReqType"><option value="PERMANENT">Permanent</option><option value="LOAN">Loan</option></select>' +
+      '<label for="caPlayer">Player (from our squad)</label><select id="caPlayer"><option value="">Loading…</option></select>' +
+      '<label for="caToClub">Destination club</label><select id="caToClub"><option value="">Loading…</option></select>' +
+      input('caEffective', 'Effective date', 'date') + input('caLoanEnd', 'Loan end date (loans only)', 'date') +
+      '<label for="caReason">Reason (optional)</label><textarea id="caReason" rows="2"></textarea>' +
+      '<div class="btns"><button class="primary" id="caTransferSave">Submit request</button></div>' +
+      '<div id="caTransfers" class="muted">Loading…</div>' +
+      '<div class="status" id="roleMsg"></div>';
+
+    if (!p.club_id) return;
+    loadClubProfile(p.club_id);
+    $('caProfileSave').addEventListener('click', function () { saveClubProfile(p.club_id); });
+    loadClubAdminMatches(p.club_id);
+    $('caDisputeSave').addEventListener('click', function () { raiseDispute(); });
+    loadMyDisputes();
+    loadMyPlayerReports();
+    loadClubSquadOptions(p.club_id);
+    loadOtherClubOptions(p.club_id);
+    $('caTransferSave').addEventListener('click', function () { submitTransferRequest(p.club_id); });
+    loadMyTransferRequests(p.club_id);
+  }
+
+  function loadClubProfile(clubId) {
+    db.from('league_clubs').select('stadium, city, founded_year, about').eq('id', clubId).maybeSingle().then(function (r) {
+      var c = r.data || {};
+      $('caStadium').value = c.stadium || ''; $('caCity').value = c.city || '';
+      $('caFounded').value = c.founded_year || ''; $('caAbout').value = c.about || '';
+    });
+  }
+  function saveClubProfile(clubId) {
+    db.from('league_clubs').update({
+      stadium: $('caStadium').value.trim() || null, city: $('caCity').value.trim() || null,
+      founded_year: $('caFounded').value ? Number($('caFounded').value) : null, about: $('caAbout').value.trim() || null
+    }).eq('id', clubId).then(function (r) { msg(r.error ? r.error.message : 'Club profile saved.'); });
+  }
+
+  function loadClubAdminMatches(clubId) {
+    db.from('matches').select('id, home_team, away_team, match_date').or('home_club_id.eq.' + clubId + ',away_club_id.eq.' + clubId)
+      .order('match_date', { ascending: false }).limit(40).then(function (r) {
+        var rows = r.data || [];
+        $('caMatch').innerHTML = rows.length ? '<option value="">Choose a match…</option>' + rows.map(function (m) {
+          return '<option value="' + esc(m.id) + '">' + esc(m.home_team) + ' v ' + esc(m.away_team) + ' · ' + esc(new Date(m.match_date).toLocaleDateString()) + '</option>';
+        }).join('') : '<option value="">No matches found for our club</option>';
+      });
+  }
+  function raiseDispute() {
+    var matchId = $('caMatch').value, subject = $('caSubject').value.trim(), desc = $('caDesc').value.trim();
+    if (!matchId || !subject) { msg('Choose a match and enter a subject.'); return; }
+    if (desc.length < 20) { msg('Give a description of at least 20 characters.'); return; }
+    db.rpc('raise_match_dispute', { p_match_id: Number(matchId), p_subject: subject, p_description: desc }).then(function (r) {
+      if (r.error) { msg(r.error.message); return; }
+      msg('Dispute raised.'); $('caSubject').value = ''; $('caDesc').value = ''; loadMyDisputes();
+    });
+  }
+  function loadMyDisputes() {
+    db.rpc('my_match_disputes').then(function (r) {
+      if (r.error) { $('caDisputes').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('caDisputes').innerHTML = rows.length ? rows.map(function (d) {
+        return '<div class="post"><strong>' + esc(d.subject) + '</strong> <span class="muted">' + esc(d.home_team) + ' v ' + esc(d.away_team) + ' · ' + esc(fmtDate(d.raised_at)) + '</span>' +
+          '<div>' + esc(d.description) + '</div><div class="muted">Status: ' + esc(d.status) + '</div>' +
+          (d.decision_note ? '<div class="muted">Decision: ' + esc(d.decision_note) + '</div>' : '') + '</div>';
+      }).join('') : '<p class="muted">No disputes raised yet.</p>';
+    });
+  }
+
+  function loadMyPlayerReports() {
+    db.rpc('club_player_reports').then(function (r) {
+      if (r.error) { $('caReports').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('caReports').innerHTML = rows.length ? rows.map(function (rep) {
+        return '<div class="post"><span class="muted">' + esc(rep.category) + ' · ' + esc(fmtDate(rep.created_at)) + '</span>' +
+          '<div>' + esc(rep.description) + '</div><div class="muted">Status: ' + esc(rep.status) + '</div>' +
+          (rep.club_response ? '<div class="muted">Our response: ' + esc(rep.club_response) + '</div>' : '') +
+          (rep.status === 'SHARED_WITH_CLUB'
+            ? '<label>Response</label><textarea rows="2" data-report-response="' + esc(rep.id) + '"></textarea>' +
+              '<div class="btns"><button class="small" data-report-respond="' + esc(rep.id) + '">Send response</button></div>'
+            : '') + '</div>';
+      }).join('') : '<p class="muted">No reports about our club.</p>';
+      document.querySelectorAll('[data-report-respond]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var text = document.querySelector('[data-report-response="' + b.dataset.reportRespond + '"]').value.trim();
+          if (text.length < 5) { msg('Write a response of at least 5 characters.'); return; }
+          db.rpc('respond_to_player_report', { p_report_id: b.dataset.reportRespond, p_response: text }).then(function (res) {
+            msg(res.error ? res.error.message : 'Response sent.'); loadMyPlayerReports();
+          });
+        });
+      });
+    });
+  }
+
+  function loadClubSquadOptions(clubId) {
+    db.from('club_squad').select('id, player_name').eq('club_id', clubId).eq('status', 'Active').order('player_name').then(function (r) {
+      var rows = r.data || [];
+      $('caPlayer').innerHTML = rows.length ? '<option value="">Choose a player…</option>' + rows.map(function (pl) {
+        return '<option value="' + esc(pl.id) + '">' + esc(pl.player_name) + '</option>'; }).join('') : '<option value="">No active players on file</option>';
+    });
+  }
+  function loadOtherClubOptions(clubId) {
+    db.from('league_clubs').select('id, club_name').eq('is_active', true).order('club_name').then(function (r) {
+      var rows = (r.data || []).filter(function (c) { return c.id !== clubId; });
+      $('caToClub').innerHTML = '<option value="">Choose a club…</option>' + rows.map(function (c) {
+        return '<option value="' + esc(c.id) + '">' + esc(c.club_name) + '</option>'; }).join('');
+    });
+  }
+  function submitTransferRequest(clubId) {
+    var type = $('caReqType').value, playerSel = $('caPlayer'), toClub = $('caToClub').value, effective = $('caEffective').value;
+    var playerId = playerSel.value, playerName = playerId ? playerSel.selectedOptions[0].textContent : '';
+    if (!playerId || !toClub || !effective) { msg('Choose a player, the destination club and an effective date.'); return; }
+    if (type === 'LOAN' && !$('caLoanEnd').value) { msg('A loan needs an end date.'); return; }
+    db.rpc('submit_player_transfer_request', {
+      p_request_type: type, p_player_ref: String(playerId), p_player_name: playerName,
+      p_from_club_ref: String(clubId), p_to_club_ref: String(toClub),
+      p_effective_date: effective, p_loan_end_date: type === 'LOAN' ? $('caLoanEnd').value : null,
+      p_reason: $('caReason').value.trim() || null
+    }).then(function (r) {
+      if (r.error) { msg(r.error.message); return; }
+      msg('Transfer request submitted.'); $('caReason').value = ''; loadMyTransferRequests(clubId);
+    });
+  }
+  function loadMyTransferRequests(clubId) {
+    db.rpc('list_my_transfer_requests').then(function (r) {
+      if (r.error) { $('caTransfers').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('caTransfers').innerHTML = rows.length ? rows.map(function (t) {
+        var awaitingUs = (t.my_side === 'FROM' && t.status === 'PENDING_CURRENT_CLUB') || (t.my_side === 'TO' && t.status === 'PENDING_RECEIVING_CLUB');
+        return '<div class="post"><strong>' + esc(t.player_name) + '</strong> <span class="muted">' + esc(t.request_type) + ' · ' + esc(t.from_club || '?') + ' &rarr; ' + esc(t.to_club || '?') + '</span>' +
+          '<div class="muted">Effective ' + esc(t.effective_date) + (t.loan_end_date ? ' until ' + esc(t.loan_end_date) : '') + ' · Status: ' + esc(t.status) + '</div>' +
+          (t.reason ? '<div class="muted">Reason: ' + esc(t.reason) + '</div>' : '') +
+          (awaitingUs
+            ? '<div class="btns"><button class="small" data-tr-confirm="' + esc(t.id) + '" data-confirm="true">Confirm</button>' +
+              '<button class="small secondary" data-tr-confirm="' + esc(t.id) + '" data-confirm="false">Decline</button></div>'
+            : '') + '</div>';
+      }).join('') : '<p class="muted">No transfer requests involving our club.</p>';
+      document.querySelectorAll('[data-tr-confirm]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          db.rpc('confirm_player_transfer_request', { p_request_id: b.dataset.trConfirm, p_confirm: b.dataset.confirm === 'true', p_note: null }).then(function (res) {
+            msg(res.error ? res.error.message : 'Recorded.'); loadMyTransferRequests(clubId);
+          });
+        });
+      });
     });
   }
 
