@@ -143,6 +143,8 @@
       <button role="tab" data-tab="teams" aria-selected="false">Teams</button>
       <button role="tab" data-tab="players" aria-selected="false">Players</button>
       <button role="tab" data-tab="news" aria-selected="false">News</button>
+      <button role="tab" data-tab="cup" aria-selected="false">Cup</button>
+      <button role="tab" data-tab="polls" aria-selected="false">Polls</button>
     </nav>
 
     <div data-view="live" class="view card" id="liveList" hidden></div>
@@ -171,6 +173,17 @@
     </div>
 
     <div data-view="news" class="view" id="newsList" hidden>Loading news…</div>
+
+    <div data-view="cup" class="view card" hidden>
+      <h3 class="sub">Cup bracket</h3>
+      <label for="cupCompetition">Competition</label><select id="cupCompetition"><option value="">Loading cup competitions…</option></select>
+      <div id="cupBracket" class="muted">Choose a cup above.</div>
+    </div>
+
+    <div data-view="polls" class="view card" id="pollsView" hidden>
+      <h3 class="sub">Polls</h3>
+      <div id="pollsList" class="muted">Loading…</div>
+    </div>
   </section>
 
 </main>

@@ -12,6 +12,10 @@
   }
   function empty(msg) { return '<p class="muted empty">' + msg + '</p>'; }
 
+  // Analytics: a small fixed set of named events (log_app_event only accepts
+  // this exact allow-list server-side); best-effort, never blocks the UI.
+  function logEvent(name) { try { db.rpc('log_app_event', { p_event: name }); } catch (e) {} }
+
   // Favorite club: always remembered on this device, no account needed.
   // When signed in, a favorite is additionally synced to the account via
   // toggle_favorite_club, so it's also known server-side (and merged back in
@@ -26,7 +30,7 @@
   function toggleFavorite(name) {
     var favs = getFavorites();
     var i = favs.indexOf(name);
-    if (i === -1) { favs.push(name); } else { favs.splice(i, 1); }
+    if (i === -1) { favs.push(name); logEvent('favourite_club'); } else { favs.splice(i, 1); }
     try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) {}
     var clubId = clubIdByName[name];
     if (clubId) {
@@ -107,10 +111,12 @@
   }
 
   // Tabs
+  var TAB_EVENTS = { matches: 'tab_matches', table: 'tab_table', teams: 'tab_teams', players: 'tab_players', news: 'tab_news' };
   document.querySelectorAll('[data-tab]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       document.querySelectorAll('[data-tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b === btn)); });
       document.querySelectorAll('[data-view]').forEach(function (v) { v.hidden = v.dataset.view !== btn.dataset.tab; });
+      if (TAB_EVENTS[btn.dataset.tab]) logEvent(TAB_EVENTS[btn.dataset.tab]);
     });
   });
 
@@ -162,6 +168,7 @@
         db.rpc('submit_prediction', { p_match_id: Number(btn.dataset.predictSave), p_fan_name: fanName, p_home: h, p_away: a, p_voter_key: getVoterKey() }).then(function (r) {
           btn.disabled = false;
           msgEl.textContent = r.error ? r.error.message : 'Prediction saved. Good luck!';
+          if (!r.error) logEvent('prediction');
         });
       });
     });
@@ -213,17 +220,56 @@
     var box = card.querySelector('.detail');
     if (!box.hidden) { box.hidden = true; return; }
     box.hidden = false;
+    logEvent('match_details');
     if (box.dataset.loaded) return;
     box.textContent = 'Loading…';
-    db.from('match_events').select('event_type, team_name, player_name, player_off_name, assist_player_name, minute')
-      .eq('match_id', String(card.dataset.match))
-      .order('minute', { ascending: true })
-      .then(function (res) {
-        box.dataset.loaded = '1';
-        if (res.error) { box.textContent = 'Details are not available right now.'; return; }
-        var ev = res.data || [];
-        box.innerHTML = ev.length ? ev.map(eventLine).join('') : '<p class="muted">No match events yet.</p>';
+    var matchId = card.dataset.match;
+    Promise.all([
+      db.from('match_events').select('event_type, team_name, player_name, player_off_name, assist_player_name, minute')
+        .eq('match_id', String(matchId)).order('minute', { ascending: true }),
+      db.rpc('public_match_comments', { p_match_id: Number(matchId) })
+    ]).then(function (res) {
+      box.dataset.loaded = '1';
+      var evRes = res[0], cRes = res[1];
+      var ev = evRes.error ? [] : (evRes.data || []);
+      var comments = cRes.error ? [] : (cRes.data || []);
+      box.innerHTML = (ev.length ? ev.map(eventLine).join('') : '<p class="muted">No match events yet.</p>') + commentsSectionHtml(matchId, comments);
+      box.addEventListener('click', function (e) { e.stopPropagation(); });
+      wireCommentForm(matchId, box);
+    });
+  }
+  function commentsSectionHtml(matchId, comments) {
+    return '<div class="comments">' +
+      '<h4 class="sub">Fan comments</h4>' +
+      (comments.length ? comments.map(function (c) {
+        return '<div class="comment"><strong>' + esc(c.fan_name) + '</strong> <span class="muted">' + esc(fmt(c.created_at)) + '</span><p>' + esc(c.body) + '</p></div>';
+      }).join('') : '<p class="muted">No comments yet — be the first.</p>') +
+      '<div class="comment-form">' +
+        '<textarea class="comment-body" rows="2" maxlength="280" placeholder="Add a comment…"></textarea>' +
+        '<div class="btns"><button type="button" class="small comment-submit">Post comment</button></div>' +
+        '<span class="status comment-msg"></span>' +
+      '</div></div>';
+  }
+  function wireCommentForm(matchId, box) {
+    var btn = box.querySelector('.comment-submit');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var wrap = btn.closest('.comment-form');
+      var textarea = wrap.querySelector('.comment-body');
+      var msgEl = wrap.querySelector('.comment-msg');
+      var body = textarea.value.trim();
+      if (!body) { msgEl.textContent = 'Write a comment first.'; return; }
+      var fanName = getFanName();
+      if (!fanName) { msgEl.textContent = 'A display name is needed to comment.'; return; }
+      btn.disabled = true;
+      db.rpc('submit_match_comment', { p_match_id: Number(matchId), p_fan_name: fanName, p_body: body, p_voter_key: getVoterKey() }).then(function (r) {
+        btn.disabled = false;
+        if (r.error) { msgEl.textContent = r.error.message; return; }
+        msgEl.textContent = 'Comment submitted — it will appear once approved.';
+        textarea.value = '';
+        logEvent('fan_comment');
       });
+    });
   }
   var ICON = { goal:'⚽', yellow_card:'🟨', red_card:'🟥', substitution:'🔁' };
   function eventLine(e) {
@@ -356,6 +402,89 @@
         }).join('');
         wireShare();
       });
+  }
+
+  // Polls: fans vote once per device (voter key), using open_polls/cast_poll_vote.
+  function loadPolls() {
+    var el = $('pollsList');
+    if (!el) return;
+    db.rpc('open_polls', { p_voter_key: getVoterKey() }).then(function (res) {
+      if (res.error) { el.innerHTML = empty('Polls are not available right now.'); return; }
+      var rows = res.data || [];
+      if (!rows.length) { el.innerHTML = empty('No polls are open right now.'); return; }
+      var polls = {};
+      rows.forEach(function (r) {
+        var p = polls[r.poll_id] || (polls[r.poll_id] = { poll_id: r.poll_id, question: r.question, already_voted: false, options: [] });
+        if (r.already_voted) p.already_voted = true;
+        p.options.push({ option_id: r.option_id, label: r.label, votes: r.votes });
+      });
+      el.innerHTML = Object.keys(polls).map(function (k) {
+        var p = polls[k];
+        var total = p.options.reduce(function (s, o) { return s + Number(o.votes || 0); }, 0);
+        return '<div class="post"><strong>' + esc(p.question) + '</strong>' +
+          p.options.map(function (o) {
+            var pct = total ? Math.round((Number(o.votes || 0) / total) * 100) : 0;
+            return p.already_voted
+              ? '<div class="muted">' + esc(o.label) + ': ' + pct + '% (' + esc(o.votes) + ')</div>'
+              : '<div class="btns"><button type="button" class="small secondary" data-poll-vote="' + esc(p.poll_id) + '" data-option="' + esc(o.option_id) + '">' + esc(o.label) + '</button></div>';
+          }).join('') +
+          (p.already_voted ? '<div class="muted">' + esc(total) + ' vote(s) · you already voted</div>' : '') +
+          '<span class="status poll-msg" data-poll-msg="' + esc(p.poll_id) + '"></span></div>';
+      }).join('');
+      document.querySelectorAll('[data-poll-vote]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          b.disabled = true;
+          db.rpc('cast_poll_vote', { p_poll_id: Number(b.dataset.pollVote), p_option_id: Number(b.dataset.option), p_voter_key: getVoterKey() }).then(function (r) {
+            if (r.error) {
+              b.disabled = false;
+              var msgEl = document.querySelector('[data-poll-msg="' + b.dataset.pollVote + '"]');
+              if (msgEl) msgEl.textContent = r.error.message;
+              return;
+            }
+            loadPolls();
+          });
+        });
+      });
+    });
+  }
+
+  // Cup bracket: single-elimination knockout, read-only for fans.
+  function loadCupCompetitions() {
+    var select = $('cupCompetition');
+    if (!select) return;
+    db.from('leagues').select('id, name, season_id').eq('competition_type', 'CUP').eq('is_active', true).order('name').then(function (r) {
+      var rows = r.data || [];
+      select.innerHTML = rows.length
+        ? '<option value="">Choose a cup…</option>' + rows.map(function (c) { return '<option value="' + esc(c.id) + '" data-season="' + esc(c.season_id || '') + '">' + esc(c.name) + '</option>'; }).join('')
+        : '<option value="">No cup competitions yet</option>';
+      select.addEventListener('change', function () {
+        var opt = select.selectedOptions[0];
+        loadCupBracket(select.value, opt ? opt.dataset.season : '');
+      });
+    });
+  }
+  function loadCupBracket(competitionId, seasonId) {
+    var el = $('cupBracket');
+    if (!el) return;
+    if (!competitionId) { el.innerHTML = empty('Choose a cup above.'); return; }
+    el.innerHTML = 'Loading…';
+    db.rpc('cup_bracket', { p_competition_id: Number(competitionId), p_season_id: seasonId ? Number(seasonId) : null }).then(function (r) {
+      if (r.error) { el.innerHTML = empty('The bracket is not available right now.'); return; }
+      var ties = r.data || [];
+      if (!ties.length) { el.innerHTML = empty('No ties have been added to this bracket yet.'); return; }
+      var rounds = {};
+      ties.forEach(function (t) { (rounds[t.round_name] = rounds[t.round_name] || []).push(t); });
+      el.innerHTML = Object.keys(rounds).map(function (round) {
+        return '<h4 class="sub">' + esc(round) + '</h4>' + rounds[round].map(function (t) {
+          var score = t.home_score != null ? ' (' + esc(t.home_score) + '-' + esc(t.away_score) + ')' : '';
+          return '<div class="post"><div class="teams">' +
+            '<span' + (t.winner_team === t.home_team ? ' class="fav"' : '') + '>' + esc(t.home_team || 'TBD') + '</span>' +
+            '<span class="vs">v</span>' +
+            '<span' + (t.winner_team === t.away_team ? ' class="fav"' : '') + '>' + esc(t.away_team || 'TBD') + '</span>' +
+            '</div><div class="muted">' + esc(t.match_status || '') + score + (t.winner_team ? ' · Winner: ' + esc(t.winner_team) : '') + '</div></div>';
+        }).join('');
+      }).join('');
+    });
   }
 
   // Sharing
@@ -504,6 +633,8 @@
     loadTeams();
     loadPlayers();
     loadNews();
+    loadPolls();
+    loadCupCompetitions();
   }
 
   // Realtime: re-run the affected loader(s) whenever the data behind them
@@ -528,6 +659,7 @@
       .subscribe();
   }
 
+  logEvent('app_open');
   refreshAll();
   subscribeLive();
   db.auth.onAuthStateChange(function () { favSyncedFor = null; syncServerFavorites(); });

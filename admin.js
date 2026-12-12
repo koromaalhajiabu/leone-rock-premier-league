@@ -193,6 +193,7 @@
       '<div id="matchOpsList" class="muted">Loading…</div>' +
       leagueAdminBoxHtml() +
       competitionsBoxHtml() +
+      cupBracketsBoxHtml() +
       '<h2 class="rt">Assign a role</h2><p class="muted">Referee, Media Officer, Team Official, Match Data Operator and Disciplinary Officer are assigned here. Changes apply immediately and are logged. A Team Official also needs a club, set below once the role is applied.</p>' +
       '<div id="opRoleList" class="muted">Loading accounts…</div>' +
       '<h2 class="rt">Match disputes</h2><p class="muted">Disputes a Club Admin has raised about a match result. Deciding one notifies the club.</p>' +
@@ -241,6 +242,9 @@
       '<h2 class="rt">Data exports</h2><p class="muted">Download a snapshot of the data below as a JSON file. Every download is itself logged.</p>' +
       '<div class="btns"><button class="secondary" id="exMatches">Matches</button><button class="secondary" id="exStandings">Standings</button><button class="secondary" id="exSuspensions">Suspensions</button><button class="secondary danger" id="exBackup">Full backup</button></div>' +
       '<div class="status" id="exMsg"></div>' +
+      '<h2 class="rt">Analytics</h2><p class="muted">Fan app activity by day, from events the app itself logs (tab opens, favourites, match-detail views, predictions, comments).</p>' +
+      '<label for="anDays">Window</label><select id="anDays"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>' +
+      '<div id="anSummary" class="muted">Loading…</div>' +
       '<h2 class="rt">News awaiting approval</h2><div id="reviewList" class="muted">Loading…</div>' +
       '<h2 class="rt">Register a player</h2>' +
       '<label for="spClub">Club</label><select id="spClub"><option value="">Loading clubs…</option></select>' +
@@ -291,11 +295,13 @@
     wireDisciplinary();
     wireLeagueAdmin();
     wireCompetitions();
+    wireCupBrackets();
     loadRoleAccessRequests();
     wireBroadcast();
     loadAdminAuditLog();
     wireMatchAudit();
     wireDataExports();
+    wireAnalytics();
 
     loadReview();
     loadSquadReview();
@@ -480,6 +486,33 @@
     $('exBackup').addEventListener('click', function () {
       if (!confirm('Download a full backup of every table? This can be a large file.')) return;
       doExport('full_backup', 'slfa-full-backup-' + new Date().toISOString().slice(0, 10) + '.json');
+    });
+  }
+
+  // ---------- SUPER ADMIN: analytics ----------
+  function wireAnalytics() {
+    $('anDays').addEventListener('change', loadAnalyticsSummary);
+    loadAnalyticsSummary();
+  }
+  function loadAnalyticsSummary() {
+    db.rpc('analytics_summary', { p_days: Number($('anDays').value || 30) }).then(function (r) {
+      if (r.error) { $('anSummary').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      if (!rows.length) { $('anSummary').innerHTML = '<p class="muted">No activity logged for this window yet.</p>'; return; }
+      var totals = {};
+      rows.forEach(function (row) { totals[row.event_name] = (totals[row.event_name] || 0) + Number(row.total); });
+      var byDay = {};
+      rows.forEach(function (row) { (byDay[row.day] = byDay[row.day] || []).push(row); });
+      var days = Object.keys(byDay).sort().reverse();
+      var totalsHtml = '<div class="muted">' + Object.keys(totals).sort(function (a, b) { return totals[b] - totals[a]; }).map(function (name) {
+        return esc(name) + ': ' + esc(totals[name]);
+      }).join(' · ') + '</div>';
+      var daysHtml = days.map(function (d) {
+        return '<div class="post"><strong>' + esc(d) + '</strong><div class="muted">' + byDay[d].map(function (row) {
+          return esc(row.event_name) + ': ' + esc(row.total);
+        }).join(' · ') + '</div></div>';
+      }).join('');
+      $('anSummary').innerHTML = totalsHtml + daysHtml;
     });
   }
 
@@ -2019,6 +2052,118 @@
       if (r.error) { $('cpMsg').textContent = r.error.message; return; }
       resetCompetitionForm(); $('cpMsg').textContent = 'Competition saved.';
       loadCompetitionList(); loadLeagueOptionsForAdmin(); loadFixtureClubOptions();
+    });
+  }
+
+  // ---------- SUPER ADMIN: cup brackets (single-elimination knockout) ----------
+  function cupBracketsBoxHtml() {
+    return '<h2 class="rt">Cup brackets</h2>' +
+      '<p class="muted">Single-elimination knockout bracket for an active CUP competition. Add each tie with its round, slot number, and the fixture it belongs to; link a tie to the one it feeds into so the winner advances automatically once that fixture\'s final score is recorded.</p>' +
+      '<label for="cbCompetition">Competition</label><select id="cbCompetition"><option value="">Loading cup competitions…</option></select>' +
+      '<label for="cbSeason">Season (optional)</label><select id="cbSeason"><option value="">None</option></select>' +
+      '<div id="cbTieList" class="muted">Loading…</div>' +
+      '<input type="hidden" id="cbTieId">' +
+      input('cbRoundName', 'Round name (e.g. Quarter-final, Semi-final, Final)') +
+      input('cbTieNumber', 'Tie number', 'number', 'min="1" value="1"') +
+      '<label for="cbMatch">Fixture</label><select id="cbMatch"><option value="">Loading fixtures…</option></select>' +
+      '<label for="cbNextTie">Winner advances to (optional)</label><select id="cbNextTie"><option value="">None — this is the final</option></select>' +
+      '<label for="cbNextSlot">Slot in that tie</label><select id="cbNextSlot"><option value="HOME">Home</option><option value="AWAY">Away</option></select>' +
+      '<div class="btns"><button class="primary" id="cbSave">Save tie</button><button class="secondary hidden" id="cbCancel">Cancel edit</button></div>' +
+      '<div class="status" id="cbMsg"></div>';
+  }
+  function wireCupBrackets() {
+    db.from('leagues').select('id, name, season_id').eq('competition_type', 'CUP').eq('is_active', true).order('name').then(function (r) {
+      var rows = r.data || [];
+      $('cbCompetition').innerHTML = rows.length
+        ? '<option value="">Choose a cup…</option>' + rows.map(function (c) { return '<option value="' + esc(c.id) + '" data-season="' + esc(c.season_id || '') + '">' + esc(c.name) + '</option>'; }).join('')
+        : '<option value="">No active cup competitions — add one above first</option>';
+    });
+    db.from('seasons').select('id, name, is_current').order('id', { ascending: false }).then(function (r) {
+      $('cbSeason').innerHTML = '<option value="">None</option>' + (r.data || []).map(function (s) {
+        return '<option value="' + s.id + '">' + esc(s.name) + (s.is_current ? ' (current)' : '') + '</option>'; }).join('');
+    });
+    $('cbCompetition').addEventListener('change', function () {
+      var opt = $('cbCompetition').selectedOptions[0];
+      if (opt && opt.dataset.season) $('cbSeason').value = opt.dataset.season;
+      loadCupBracketData();
+    });
+    $('cbSeason').addEventListener('change', loadCupBracketData);
+    $('cbSave').addEventListener('click', saveCupTieHandler);
+    $('cbCancel').addEventListener('click', resetCupTieForm);
+  }
+  function loadCupBracketData() {
+    var compId = $('cbCompetition').value;
+    if (!compId) { $('cbTieList').innerHTML = 'Choose a competition above.'; $('cbMatch').innerHTML = ''; $('cbNextTie').innerHTML = ''; return; }
+    var seasonId = $('cbSeason').value ? Number($('cbSeason').value) : null;
+    db.from('matches').select('id, home_team, away_team, match_date, league_id').eq('league_id', Number(compId)).then(function (r) {
+      var matches = r.data || [];
+      $('cbMatch').innerHTML = '<option value="">Choose a fixture…</option>' + matches.map(function (m) {
+        return '<option value="' + esc(m.id) + '">' + esc(m.home_team) + ' v ' + esc(m.away_team) + ' · ' + esc(fmtDate(m.match_date)) + '</option>'; }).join('');
+    });
+    db.rpc('admin_list_cup_ties', { p_competition_id: Number(compId), p_season_id: seasonId }).then(function (r) {
+      if (r.error) { $('cbTieList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var ties = r.data || [];
+      $('cbNextTie').innerHTML = '<option value="">None — this is the final</option>' + ties.map(function (t) {
+        return '<option value="' + esc(t.id) + '">' + esc(t.round_name) + ' #' + esc(t.tie_number) + '</option>'; }).join('');
+      $('cbTieList').innerHTML = ties.length ? ties.map(function (t) {
+        var played = !!t.winner_team;
+        return '<div class="post"><strong>' + esc(t.round_name) + ' #' + esc(t.tie_number) + '</strong>' + (t.winner_team ? ' <span class="muted">Winner: ' + esc(t.winner_team) + '</span>' : '') +
+          '<div class="muted">' + esc(t.home_team || '?') + ' v ' + esc(t.away_team || '?') + (t.home_score != null ? ' (' + esc(t.home_score) + '-' + esc(t.away_score) + ')' : '') + '</div>' +
+          '<div class="btns">' +
+          '<button class="small" data-cb-edit="' + esc(t.id) + '">Edit</button>' +
+          (!played && t.home_score != null && t.away_score != null ? '<button class="small" data-cb-advance="' + esc(t.id) + '" data-home="' + esc(t.home_team) + '" data-away="' + esc(t.away_team) + '">Advance winner</button>' : '') +
+          '<button class="small secondary" data-cb-delete="' + esc(t.id) + '">Delete</button>' +
+          '</div></div>';
+      }).join('') : '<p class="muted">No ties added yet for this cup.</p>';
+      window.__cupTiesCache = ties;
+      document.querySelectorAll('[data-cb-edit]').forEach(function (b) {
+        b.addEventListener('click', function () { loadCupTieIntoForm(b.dataset.cbEdit); });
+      });
+      document.querySelectorAll('[data-cb-advance]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var winner = prompt('Winner — type the exact team name:\n' + b.dataset.home + '\n' + b.dataset.away, b.dataset.home);
+          if (!winner) return;
+          db.rpc('admin_advance_cup_tie', { p_tie_id: b.dataset.cbAdvance, p_winner_team: winner }).then(function (res) {
+            $('cbMsg').textContent = res.error ? res.error.message : 'Winner advanced.'; loadCupBracketData();
+          });
+        });
+      });
+      document.querySelectorAll('[data-cb-delete]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('Delete this tie?')) return;
+          db.rpc('admin_delete_cup_tie', { p_id: b.dataset.cbDelete }).then(function (res) {
+            $('cbMsg').textContent = res.error ? res.error.message : 'Tie deleted.'; loadCupBracketData();
+          });
+        });
+      });
+    });
+  }
+  function loadCupTieIntoForm(id) {
+    var t = (window.__cupTiesCache || []).find(function (x) { return String(x.id) === String(id); });
+    if (!t) return;
+    $('cbTieId').value = t.id; $('cbRoundName').value = t.round_name || ''; $('cbTieNumber').value = t.tie_number || 1;
+    $('cbMatch').value = t.match_id || ''; $('cbNextTie').value = t.next_tie_id || ''; $('cbNextSlot').value = t.next_slot || 'HOME';
+    $('cbCancel').classList.remove('hidden');
+    $('cbMsg').textContent = 'Editing "' + t.round_name + ' #' + t.tie_number + '" — save to update it, or cancel to add a new tie instead.';
+  }
+  function resetCupTieForm() {
+    $('cbTieId').value = ''; $('cbRoundName').value = ''; $('cbTieNumber').value = 1; $('cbMatch').value = '';
+    $('cbNextTie').value = ''; $('cbNextSlot').value = 'HOME'; $('cbCancel').classList.add('hidden'); $('cbMsg').textContent = '';
+  }
+  function saveCupTieHandler() {
+    var compId = $('cbCompetition').value;
+    if (!compId) { $('cbMsg').textContent = 'Choose a competition first.'; return; }
+    var roundName = $('cbRoundName').value.trim(), matchId = $('cbMatch').value;
+    if (!roundName) { $('cbMsg').textContent = 'Enter the round name.'; return; }
+    if (!matchId) { $('cbMsg').textContent = 'Choose the fixture for this tie.'; return; }
+    db.rpc('admin_save_cup_tie', {
+      p_id: $('cbTieId').value || null, p_competition_id: Number(compId),
+      p_season_id: $('cbSeason').value ? Number($('cbSeason').value) : null,
+      p_match_id: Number(matchId), p_round_name: roundName, p_tie_number: Number($('cbTieNumber').value || 1),
+      p_next_tie_id: $('cbNextTie').value || null, p_next_slot: $('cbNextTie').value ? $('cbNextSlot').value : null
+    }).then(function (r) {
+      if (r.error) { $('cbMsg').textContent = r.error.message; return; }
+      resetCupTieForm(); $('cbMsg').textContent = 'Tie saved.'; loadCupBracketData();
     });
   }
 

@@ -453,9 +453,53 @@ system. At the time of writing:
     `p_approve:true` to complete the move in one action), Polls (create
     with free-text options, see live vote counts, close), and Match
     comments (approve/reject fan comments before they appear publicly).
-  - `analytics_summary`/`log_app_event` (public-facing event tracking and
-    its Super Admin summary view) remain not yet wired into the frontend —
-    tracked as the one still-open item from the original roadmap review.
+- Single-elimination Cup Brackets were built out, by explicit product
+  decision, closing the last roadmap item that needed a design choice.
+  - The pre-existing `admin_save_cup_tie`, `admin_list_cup_ties`,
+    `admin_advance_cup_tie`, and the public, read-only `cup_bracket`
+    functions are now used by the frontend for the first time. No new
+    database objects were needed for this piece.
+  - The Super Admin screen gained a "Cup brackets" box: pick an active
+    CUP competition (and optional season), see its ties round by round,
+    add/edit a tie (round name, tie number, the fixture it's attached to,
+    and optionally the next tie + HOME/AWAY slot the winner advances
+    into), advance a winner once that fixture has a final score, and
+    delete a tie. All validation (fixture belongs to the competition, the
+    next tie belongs to the same cup/season, the winner name matches one
+    of the two teams) is enforced inside the `SECURITY DEFINER` functions
+    themselves, not just the UI.
+  - The public app gained a read-only "Cup" tab: pick a competition, see
+    the bracket grouped by round, with the recorded score and winner once
+    the tie has been advanced.
+- Fan polls and match comments were finished end-to-end (the admin side
+  closed in the previous entry above): the public app now has a "Polls"
+  tab (vote once per device via the existing anonymous voter-key, see
+  live results after voting, using the pre-existing `open_polls` and
+  `cast_poll_vote`) and a comments thread inside each match's expandable
+  detail view (approved comments via the pre-existing `public_match_comments`,
+  with a form to submit a new one via the pre-existing `submit_match_comment`,
+  which is itself already rate-limited to 5 comments/hour per device and
+  enforces a 1–280 character length server-side). No new database
+  objects were needed for this piece either — these functions existed but
+  had no caller until now.
+- `log_app_event`/`analytics_summary` were wired up, closing the final
+  roadmap item. `log_app_event` only accepts a fixed allow-list of event
+  names and is rate-limited to 600 inserts/minute globally (both
+  pre-existing, enforced server-side); the frontend now calls it for the
+  subset of that allow-list with a real corresponding UI action in this
+  app: `app_open` (page load), `tab_matches`/`tab_table`/`tab_teams`/
+  `tab_players`/`tab_news` (tab switches — `tab_live`, `tab_cup`, and
+  `tab_polls` have no slot in the fixed allow-list, so those tab switches
+  are not logged), `favourite_club`, `match_details`, `prediction`, and
+  `fan_comment`. `language_en`/`language_fr`/`language_kri`,
+  `theme_light`/`theme_dark`, `tab_videos`, `tab_predict`, and
+  `fan_report` remain unused because this app has no language switcher,
+  theme toggle, videos tab, dedicated predictions tab, or fan-facing
+  report-submission flow yet. The Super Admin screen gained an
+  "Analytics" box showing daily event counts for a chosen window (7/30/90
+  days) via `analytics_summary`, which was already Super-Admin/Developer
+  -only and already aggregated `app_events` by day — it simply had no
+  caller and therefore always showed zero data until now.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
