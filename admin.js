@@ -206,6 +206,22 @@
       '<div id="prList" class="muted">Loading…</div>' +
       '<h2 class="rt">Player transfer requests</h2><p class="muted">Both clubs confirm a transfer before it reaches you; approving one here moves the player immediately.</p>' +
       '<div id="trList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Club applications</h2><p class="muted">Clubs that applied to join through the public sign-up form.</p>' +
+      '<div id="craList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Club profile changes</h2><p class="muted">Changes a Club Admin proposed to their club\'s public profile.</p>' +
+      '<div id="cpcList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Move a player directly</h2><p class="muted">For corrections and administrative moves — not a club-to-club negotiation. For that, use Player transfer requests above.</p>' +
+      '<label for="stPlayer">Player</label><select id="stPlayer"><option value="">Loading…</option></select>' +
+      '<label for="stToClub">Destination club</label><select id="stToClub"><option value="">Loading…</option></select>' +
+      '<div class="btns"><button class="secondary" id="stSave">Move player</button></div>' +
+      '<div id="stList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Polls</h2>' +
+      input('pollQuestion', 'Question') +
+      '<label for="pollOptions">Options (one per line, at least two)</label><textarea id="pollOptions" rows="4"></textarea>' +
+      '<div class="btns"><button class="primary" id="pollCreate">Create poll</button></div>' +
+      '<div id="pollList" class="muted">Loading…</div>' +
+      '<h2 class="rt">Match comments</h2><p class="muted">Fan comments awaiting approval before they appear publicly.</p>' +
+      '<div id="commentList" class="muted">Loading…</div>' +
       disciplinaryBoxHtml() +
       '<h2 class="rt">Match official applications</h2><p class="muted">Fans can apply to become a Match Official from the public sign-up form. Approving one assigns the Referee role immediately.</p>' +
       '<div id="roleAccessList" class="muted">Loading…</div>' +
@@ -267,6 +283,11 @@
     wireMatchDisputesAdmin();
     wirePlayerReportsAdmin();
     loadTransferRequestsAdmin();
+    loadClubApplicationsAdmin();
+    loadClubProfileChangesAdmin();
+    wireSquadTransferAdmin();
+    wirePollsAdmin();
+    loadCommentsAdmin();
     wireDisciplinary();
     wireLeagueAdmin();
     wireCompetitions();
@@ -643,6 +664,146 @@
           var note = prompt('Note for the record (optional):') || null;
           db.rpc('confirm_player_transfer_request', { p_request_id: b.dataset.transferDecide, p_confirm: b.dataset.confirm === 'true', p_note: note }).then(function (res) {
             msg(res.error ? res.error.message : 'Decision recorded.'); loadTransferRequestsAdmin();
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: club applications & profile changes ----------
+  function loadClubApplicationsAdmin() {
+    db.rpc('admin_list_club_registration_applications', { p_status: 'pending' }).then(function (r) {
+      if (r.error) { $('craList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('craList').innerHTML = rows.length ? rows.map(function (a) {
+        return '<div class="post"><strong>' + esc(a.club_name) + '</strong> <span class="muted">' + esc(fmtDate(a.created_at)) + '</span>' +
+          '<div class="muted">' + esc(a.contact_name) + ' · ' + esc(a.contact_email) + (a.contact_phone ? ' · ' + esc(a.contact_phone) : '') + '</div>' +
+          (a.application_notes ? '<div>' + esc(a.application_notes) + '</div>' : '') +
+          '<div class="btns"><button class="small" data-cra-decide="' + esc(a.id) + '" data-decision="approved">Approve</button>' +
+          '<button class="small secondary" data-cra-decide="' + esc(a.id) + '" data-decision="rejected">Reject</button>' +
+          '<button class="small secondary" data-cra-decide="' + esc(a.id) + '" data-decision="changes_requested">Request changes</button></div></div>';
+      }).join('') : '<p class="muted">No applications awaiting review.</p>';
+      document.querySelectorAll('[data-cra-decide]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var notes = prompt('Notes for this decision (optional):') || null;
+          db.rpc('review_club_registration_application', { p_application_id: b.dataset.craDecide, p_decision: b.dataset.decision, p_review_notes: notes }).then(function (res) {
+            msg(res.error ? res.error.message : 'Application decided.'); loadClubApplicationsAdmin();
+          });
+        });
+      });
+    });
+  }
+  function loadClubProfileChangesAdmin() {
+    db.rpc('admin_list_club_profile_change_requests', { p_status: 'SUBMITTED' }).then(function (r) {
+      if (r.error) { $('cpcList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('cpcList').innerHTML = rows.length ? rows.map(function (c) {
+        var p = c.proposed_profile || {};
+        return '<div class="post"><strong>' + esc(c.club_name || 'Unknown club') + '</strong> <span class="muted">' + esc(fmtDate(c.submitted_at)) + '</span>' +
+          '<div class="muted">Proposed by ' + esc(c.submitted_by_name || 'Unknown') + '</div>' +
+          '<div class="muted">Stadium: ' + esc(p.stadium || '') + ' · City: ' + esc(p.city || '') + ' · Founded: ' + esc(p.founded_year || '') + '</div>' +
+          (p.about ? '<div>' + esc(p.about) + '</div>' : '') +
+          '<div class="btns"><button class="small" data-cpc-decide="' + esc(c.id) + '" data-decision="APPROVE">Approve</button>' +
+          '<button class="small secondary" data-cpc-decide="' + esc(c.id) + '" data-decision="RETURN">Return</button></div></div>';
+      }).join('') : '<p class="muted">No profile changes awaiting review.</p>';
+      document.querySelectorAll('[data-cpc-decide]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var note = b.dataset.decision === 'RETURN' ? prompt('Note explaining why it\'s being returned (optional):') : null;
+          db.rpc('review_club_profile_change', { p_request_id: Number(b.dataset.cpcDecide), p_decision: b.dataset.decision, p_note: note }).then(function (res) {
+            msg(res.error ? res.error.message : 'Decided.'); loadClubProfileChangesAdmin();
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: direct squad transfers ----------
+  function wireSquadTransferAdmin() {
+    Promise.all([
+      db.from('club_squad').select('id, player_name, club_id').eq('status', 'Active').order('player_name'),
+      db.from('league_clubs').select('id, club_name').eq('is_active', true).order('club_name')
+    ]).then(function (res) {
+      var clubs = res[1].data || []; var clubName = {}; clubs.forEach(function (c) { clubName[c.id] = c.club_name; });
+      $('stPlayer').innerHTML = '<option value="">Choose a player…</option>' + (res[0].data || []).map(function (pl) {
+        return '<option value="' + esc(pl.id) + '">' + esc(pl.player_name) + ' (' + esc(clubName[pl.club_id] || 'Unassigned') + ')</option>'; }).join('');
+      $('stToClub').innerHTML = '<option value="">Choose a club…</option>' + clubs.map(function (c) {
+        return '<option value="' + esc(c.id) + '">' + esc(c.club_name) + '</option>'; }).join('');
+    });
+    $('stSave').addEventListener('click', function () {
+      var player = $('stPlayer').value, toClub = $('stToClub').value;
+      if (!player || !toClub) { msg('Choose a player and a destination club.'); return; }
+      db.rpc('request_squad_transfer', { p_player_id: Number(player), p_to_club: toClub }).then(function (r) {
+        if (r.error) { msg(r.error.message); return; }
+        db.rpc('decide_transfer', { p_id: r.data, p_approve: true }).then(function (res) {
+          msg(res.error ? res.error.message : 'Player moved.'); loadSquadTransfersAdmin(); wireSquadTransferAdmin();
+        });
+      });
+    });
+    loadSquadTransfersAdmin();
+  }
+  function loadSquadTransfersAdmin() {
+    db.rpc('admin_list_squad_transfers').then(function (r) {
+      if (r.error) { $('stList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('stList').innerHTML = rows.length ? rows.slice(0, 50).map(function (t) {
+        return '<div class="post"><strong>' + esc(t.player_name || 'Unknown') + '</strong> <span class="muted">' + esc(t.from_club || '?') + ' &rarr; ' + esc(t.to_club || '?') + ' · ' + esc(fmtDate(t.requested_at)) + '</span>' +
+          '<div class="muted">Status: ' + esc(t.status) + '</div></div>';
+      }).join('') : '<p class="muted">No direct moves recorded.</p>';
+    });
+  }
+
+  // ---------- SUPER ADMIN: polls ----------
+  function wirePollsAdmin() {
+    $('pollCreate').addEventListener('click', function () {
+      var q = $('pollQuestion').value.trim();
+      var opts = $('pollOptions').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+      if (!q) { msg('Give the poll a question.'); return; }
+      if (opts.length < 2) { msg('Give at least two options, one per line.'); return; }
+      db.rpc('admin_create_poll', { p_question: q, p_options: opts }).then(function (r) {
+        if (r.error) { msg(r.error.message); return; }
+        msg('Poll created.'); $('pollQuestion').value = ''; $('pollOptions').value = ''; loadPollsAdmin();
+      });
+    });
+    loadPollsAdmin();
+  }
+  function loadPollsAdmin() {
+    db.rpc('admin_list_polls').then(function (r) {
+      if (r.error) { $('pollList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('pollList').innerHTML = rows.length ? rows.map(function (p) {
+        var opts = p.options || [];
+        var total = opts.reduce(function (s, o) { return s + Number(o.votes || 0); }, 0);
+        return '<div class="post"><strong>' + esc(p.question) + '</strong> <span class="muted">' + (p.is_open ? 'Open' : 'Closed') + ' · ' + esc(fmtDate(p.created_at)) + '</span>' +
+          opts.map(function (o) { return '<div class="muted">' + esc(o.label) + ': ' + esc(o.votes) + ' vote(s)</div>'; }).join('') +
+          '<div class="muted">' + esc(total) + ' total vote(s)</div>' +
+          (p.is_open ? '<div class="btns"><button class="small secondary" data-poll-close="' + esc(p.poll_id) + '">Close poll</button></div>' : '') +
+          '</div>';
+      }).join('') : '<p class="muted">No polls created yet.</p>';
+      document.querySelectorAll('[data-poll-close]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          db.rpc('admin_close_poll', { p_poll_id: Number(b.dataset.pollClose) }).then(function (res) {
+            msg(res.error ? res.error.message : 'Poll closed.'); loadPollsAdmin();
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: match comment moderation ----------
+  function loadCommentsAdmin() {
+    db.rpc('admin_list_match_comments', { p_status: 'PENDING' }).then(function (r) {
+      if (r.error) { $('commentList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+      var rows = r.data || [];
+      $('commentList').innerHTML = rows.length ? rows.map(function (c) {
+        return '<div class="post"><strong>' + esc(c.fan_name) + '</strong> <span class="muted">' + esc(c.home_team) + ' v ' + esc(c.away_team) + ' · ' + esc(fmtDate(c.created_at)) + '</span>' +
+          '<div>' + esc(c.body) + '</div>' +
+          '<div class="btns"><button class="small" data-comment-decide="' + esc(c.id) + '" data-decision="APPROVED">Approve</button>' +
+          '<button class="small secondary" data-comment-decide="' + esc(c.id) + '" data-decision="REJECTED">Reject</button></div></div>';
+      }).join('') : '<p class="muted">No comments awaiting review.</p>';
+      document.querySelectorAll('[data-comment-decide]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          db.rpc('moderate_match_comment', { p_id: Number(b.dataset.commentDecide), p_decision: b.dataset.decision }).then(function (res) {
+            msg(res.error ? res.error.message : 'Comment ' + (b.dataset.decision === 'APPROVED' ? 'approved' : 'rejected') + '.'); loadCommentsAdmin();
           });
         });
       });

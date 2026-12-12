@@ -422,6 +422,40 @@ system. At the time of writing:
     that; the `match_disputes` SELECT policy referencing it is dead code of
     the same kind and was worked around with a `SECURITY DEFINER` function
     rather than relied upon.
+- Fan polls, match comment moderation, club registration/profile-change
+  review, and direct squad transfers were wired up for the Super Admin
+  screen, by explicit product decision (finish the dead-write-path
+  features rather than remove them).
+  - New `SECURITY DEFINER` functions (same pattern as every other RPC in
+    this app — `SET search_path TO 'public'`, explicit
+    `app_role() in ('SUPER_ADMIN','DEVELOPER')` checks inside the body,
+    bypassing each table's blanket `deny_api_roles` `ALL`/`qual:false` RLS
+    policy by design): `admin_create_poll`, `admin_close_poll`,
+    `admin_list_polls`, `admin_list_match_comments`,
+    `moderate_match_comment`, `admin_list_club_registration_applications`,
+    `admin_list_club_profile_change_requests`, `request_squad_transfer`,
+    `admin_list_squad_transfers`. Two functions are intentionally public
+    (no role check, read-only, used by the fan-facing frontend):
+    `open_polls` and `public_match_comments` — both already existed in the
+    pattern of the pre-existing `poll_results`/`cast_poll_vote`/
+    `submit_match_comment` functions they complement.
+  - The Super Admin screen gained five new panels: Club applications
+    (approve/reject/request-changes via the pre-existing
+    `review_club_registration_application`, which deliberately does not
+    auto-create a Club Admin account — club data stays centrally run by
+    the Super Admin, sourced from FIFA Connect, so granting a Club Admin
+    login after approval remains a separate manual step on the existing
+    role-assignment screen), Club profile changes (approve/return via the
+    pre-existing `review_club_profile_change`), "Move a player directly"
+    (a Super-Admin-only correction tool — distinct from the
+    club-to-club Player transfer requests flow — that calls
+    `request_squad_transfer` then immediately `decide_transfer` with
+    `p_approve:true` to complete the move in one action), Polls (create
+    with free-text options, see live vote counts, close), and Match
+    comments (approve/reject fan comments before they appear publicly).
+  - `analytics_summary`/`log_app_event` (public-facing event tracking and
+    its Super Admin summary view) remain not yet wired into the frontend —
+    tracked as the one still-open item from the original roadmap review.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to
