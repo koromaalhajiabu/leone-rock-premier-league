@@ -353,6 +353,18 @@ system. At the time of writing:
     call should also be checked against the real function list (and its
     own guard conditions) before being considered wired, the way this
     sweep did, not just exercised against the stub.
+- **Match audit trail and data exports were wired up for the Super Admin
+  screen.** `match_audit_trail`/`match_audit_entries` and `export_data`
+  already existed and already worked (both `SECURITY DEFINER`, both
+  checking `app_role() = 'SUPER_ADMIN'` themselves) — nothing in the
+  frontend ever called them. The Super Admin screen now has a "Match audit
+  trail" box (pick a match, or leave it blank for the most recent changes
+  across every match) and a "Data exports" box (matches / standings /
+  suspensions / full backup, each downloaded as a JSON file via the
+  browser's own download mechanism — no new network egress, no new table
+  access beyond what `export_data` itself already reads). Every export
+  call is itself logged by `export_data` to `export_audit`, same as
+  before.
 - There is no independent penetration test of this app or its backend.
 - No automated dependency/SCA (software composition analysis) scanning is
   configured, because this app has no `package.json`/npm dependencies to

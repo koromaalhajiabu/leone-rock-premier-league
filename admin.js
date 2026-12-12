@@ -205,6 +205,13 @@
       '<div id="bcHistory" class="muted">Loading…</div>' +
       '<h2 class="rt">Audit log</h2><p class="muted">Every account-status, role, league-pause and result-change action across the system, last 90 days.</p>' +
       '<div id="adminAuditLog" class="muted">Loading…</div>' +
+      '<h2 class="rt">Match audit trail</h2><p class="muted">Every change made to a match\'s score, status or events, with who made it and when. Leave the match blank to see the most recent changes across every match.</p>' +
+      '<label for="maMatch">Match</label><select id="maMatch"><option value="">All matches</option></select>' +
+      '<div class="btns"><button class="secondary" id="maLoad">Load</button></div>' +
+      '<div id="maList" class="muted">Choose a match (or leave it blank) and press Load.</div>' +
+      '<h2 class="rt">Data exports</h2><p class="muted">Download a snapshot of the data below as a JSON file. Every download is itself logged.</p>' +
+      '<div class="btns"><button class="secondary" id="exMatches">Matches</button><button class="secondary" id="exStandings">Standings</button><button class="secondary" id="exSuspensions">Suspensions</button><button class="secondary danger" id="exBackup">Full backup</button></div>' +
+      '<div class="status" id="exMsg"></div>' +
       '<h2 class="rt">News awaiting approval</h2><div id="reviewList" class="muted">Loading…</div>' +
       '<h2 class="rt">Register a player</h2>' +
       '<label for="spClub">Club</label><select id="spClub"><option value="">Loading clubs…</option></select>' +
@@ -250,6 +257,8 @@
     loadRoleAccessRequests();
     wireBroadcast();
     loadAdminAuditLog();
+    wireMatchAudit();
+    wireDataExports();
 
     loadReview();
     loadSquadReview();
@@ -380,6 +389,60 @@
       var rows = (res[0].data || []).concat(res[1].error ? [] : (res[1].data || []));
       rows.sort(function (a, b) { return new Date(b.at) - new Date(a.at); });
       renderAuditFeed('adminAuditLog', rows);
+    });
+  }
+
+  // ---------- SUPER ADMIN: match audit trail ----------
+  // match_audit_trail/match_audit_entries already existed and already worked;
+  // nothing in the app called them until now. Both are Super-Admin-only at
+  // the database level, matching this screen.
+  function loadMatchAuditOptions() {
+    db.from('matches').select('id, home_team, away_team, match_date').order('match_date', { ascending: false }).limit(100).then(function (r) {
+      var rows = r.data || [];
+      $('maMatch').innerHTML = '<option value="">All matches</option>' + rows.map(function (m) {
+        return '<option value="' + esc(m.id) + '">' + esc(m.home_team) + ' v ' + esc(m.away_team) + '</option>'; }).join('');
+    });
+  }
+  function wireMatchAudit() {
+    loadMatchAuditOptions();
+    $('maLoad').addEventListener('click', function () {
+      var id = $('maMatch').value;
+      $('maList').innerHTML = 'Loading…';
+      db.rpc('match_audit_trail', { p_match_id: id || null, p_limit: 300 }).then(function (r) {
+        if (r.error) { $('maList').innerHTML = '<p class="muted">' + esc(r.error.message) + '</p>'; return; }
+        var rows = r.data || [];
+        $('maList').innerHTML = rows.length ? rows.map(function (e) {
+          return '<div class="post"><strong>' + esc(e.table_name || '') + '</strong> <span class="muted">' + esc(fmtDate(e.occurred_at)) + '</span>' +
+            '<div class="muted">' + esc(e.actor_name || 'Unknown') + (e.actor_role ? ' (' + esc(e.actor_role) + ')' : '') + ' · ' + esc(e.action || '') +
+            (e.record_id ? ' · record ' + esc(e.record_id) : '') + '</div>' +
+            (e.reason ? '<div>Reason: ' + esc(e.reason) + '</div>' : '') + '</div>';
+        }).join('') : '<p class="muted">No audit entries for this match.</p>';
+      });
+    });
+  }
+
+  // ---------- SUPER ADMIN: data exports ----------
+  // export_data already existed and already worked; nothing in the app
+  // called it until now. It is Super-Admin-only at the database level and
+  // logs every call to export_audit itself.
+  function wireDataExports() {
+    function doExport(name, filename) {
+      $('exMsg').textContent = 'Preparing…';
+      db.rpc('export_data', { p_name: name }).then(function (r) {
+        if (r.error) { $('exMsg').textContent = r.error.message; return; }
+        var blob = new Blob([JSON.stringify(r.data, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        $('exMsg').textContent = 'Downloaded ' + filename + '.';
+      });
+    }
+    $('exMatches').addEventListener('click', function () { doExport('matches', 'slfa-matches.json'); });
+    $('exStandings').addEventListener('click', function () { doExport('standings', 'slfa-standings.json'); });
+    $('exSuspensions').addEventListener('click', function () { doExport('suspensions', 'slfa-suspensions.json'); });
+    $('exBackup').addEventListener('click', function () {
+      if (!confirm('Download a full backup of every table? This can be a large file.')) return;
+      doExport('full_backup', 'slfa-full-backup-' + new Date().toISOString().slice(0, 10) + '.json');
     });
   }
 
